@@ -366,6 +366,64 @@
     .status-pill-btn.status-progress { background: rgba(84,160,255,0.12); color: #54a0ff; border-color: rgba(84,160,255,0.3); }
     .status-pill-btn.status-done     { background: var(--teal-dim); color: var(--teal); border-color: rgba(0,196,196,0.35); }
 
+    /* ── New RCA modal ── */
+    .new-rca-overlay {
+      display: none; position: fixed; inset: 0;
+      background: rgba(0,0,0,0.7); z-index: 3000;
+      align-items: flex-start; justify-content: center;
+      overflow-y: auto; padding: 40px 20px;
+    }
+    .new-rca-overlay.visible { display: flex; }
+    .new-rca-modal {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 36px 40px; width: 720px; max-width: 100%;
+      display: flex; flex-direction: column; gap: 28px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.6); margin: auto;
+    }
+    .new-rca-modal h2 { font-size: 18px; font-weight: 700; color: var(--text-primary); margin: 0; }
+    .new-rca-modal .modal-section-title {
+      font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px;
+      color: var(--teal); font-weight: 700; margin-bottom: 12px;
+      padding-bottom: 6px; border-bottom: 1px solid var(--border);
+    }
+    .new-rca-modal label {
+      font-size: 10px; text-transform: uppercase; letter-spacing: 1px;
+      color: var(--text-muted); font-weight: 600; display: block; margin-bottom: 5px;
+    }
+    .new-rca-modal input, .new-rca-modal select, .new-rca-modal textarea {
+      width: 100%; background: var(--bg-secondary); border: 1px solid var(--border);
+      border-radius: 7px; padding: 9px 12px; font-size: 13px; color: var(--text-primary);
+      font-family: var(--font); box-sizing: border-box; outline: none;
+      transition: border-color 0.15s;
+    }
+    .new-rca-modal input:focus, .new-rca-modal select:focus, .new-rca-modal textarea:focus {
+      border-color: var(--teal);
+    }
+    .new-rca-modal select option { background: #1a2332; }
+    .new-rca-modal textarea { resize: vertical; min-height: 80px; }
+    .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .form-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
+    .form-field { display: flex; flex-direction: column; }
+    .repeatable-section { display: flex; flex-direction: column; gap: 10px; }
+    .repeatable-row {
+      background: var(--bg-secondary); border: 1px solid var(--border);
+      border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px;
+      position: relative;
+    }
+    .repeatable-row .remove-row {
+      position: absolute; top: 10px; right: 10px;
+      background: none; border: none; color: var(--text-muted); cursor: pointer;
+      font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 4px;
+    }
+    .repeatable-row .remove-row:hover { color: #ff6b6b; background: rgba(255,107,107,0.1); }
+    .add-row-btn {
+      background: none; border: 1px dashed var(--border); border-radius: 7px;
+      color: var(--text-muted); font-size: 12px; padding: 8px; cursor: pointer;
+      font-family: var(--font); transition: all 0.15s; text-align: center;
+    }
+    .add-row-btn:hover { border-color: var(--teal); color: var(--teal); }
+    .modal-footer { display: flex; gap: 12px; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border); }
+
     /* ── Approval modal ── */
     .approval-overlay {
       display: none; position: fixed; inset: 0;
@@ -1556,6 +1614,9 @@ function signOut() {
   activeId = null;
 }
 
+// Auto-enter portal as Ops Team on load
+enterPortal('ops');
+
 // Allow Enter key on login form
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && selectedRole === 'ops' && document.getElementById('loginForm').style.display === 'flex') {
@@ -1931,15 +1992,348 @@ function undoConfirmedChange(rcaId, actionIndex, previousStatus) {
   }, 1500);
 }
 
-// ─── New RCA (stub — functionality TBD) ────────────────────────────────────────
+// ─── New RCA Form ──────────────────────────────────────────────────────────────
 function openNewRCAForm() {
-  // TODO: open new RCA form / modal
+  const overlay = document.getElementById('newRCAOverlay');
+  overlay.classList.add('visible');
+  // Seed with one row each for the repeatable sections
+  if (!document.getElementById('nrca-impact-list').children.length) {
+    addImpactRow(); addTimelineRow(); addRCARow(); addActionRow(); addLessonRow();
+  }
+}
+
+function closeNewRCAForm() {
+  document.getElementById('newRCAOverlay').classList.remove('visible');
+}
+
+function handleNewRCAOverlayClick(e) {
+  if (e.target === document.getElementById('newRCAOverlay')) closeNewRCAForm();
+}
+
+function addImpactRow() {
+  const list = document.getElementById('nrca-impact-list');
+  const row = document.createElement('div');
+  row.className = 'repeatable-row';
+  row.innerHTML = `
+    <button class="remove-row" onclick="this.parentElement.remove()" title="Remove">&times;</button>
+    <div class="form-field">
+      <label>Impact item</label>
+      <input type="text" placeholder="e.g. All users experienced session expiry">
+    </div>`;
+  list.appendChild(row);
+}
+
+function addTimelineRow() {
+  const list = document.getElementById('nrca-timeline-list');
+  const row = document.createElement('div');
+  row.className = 'repeatable-row';
+  row.innerHTML = `
+    <button class="remove-row" onclick="this.parentElement.remove()" title="Remove">&times;</button>
+    <div class="form-grid-2">
+      <div class="form-field">
+        <label>Time / Label</label>
+        <input type="text" placeholder="e.g. 17:00 IST" data-tl="time">
+      </div>
+      <div class="form-field" style="align-items:flex-start;justify-content:flex-end;padding-top:20px;">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+          <input type="checkbox" data-tl="key" style="width:auto;"> Key event
+        </label>
+      </div>
+    </div>
+    <div class="form-field">
+      <label>Description</label>
+      <input type="text" placeholder="What happened at this point?" data-tl="text">
+    </div>`;
+  list.appendChild(row);
+}
+
+function addRCARow() {
+  const list = document.getElementById('nrca-rca-list');
+  const row = document.createElement('div');
+  row.className = 'repeatable-row';
+  row.innerHTML = `
+    <button class="remove-row" onclick="this.parentElement.remove()" title="Remove">&times;</button>
+    <div class="form-grid-2">
+      <div class="form-field">
+        <label>Category</label>
+        <select data-rca="category">
+          <option>Technology</option>
+          <option>Process</option>
+          <option>People</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label>Possible Cause</label>
+        <input type="text" placeholder="e.g. No disk monitoring" data-rca="possible">
+      </div>
+    </div>
+    <div class="form-field">
+      <label>Findings</label>
+      <textarea rows="2" placeholder="What was found during investigation?" data-rca="findings"></textarea>
+    </div>
+    <div class="form-field">
+      <label>Evidence</label>
+      <input type="text" placeholder="How was this confirmed?" data-rca="evidence">
+    </div>`;
+  list.appendChild(row);
+}
+
+function addActionRow() {
+  const list = document.getElementById('nrca-actions-list');
+  const row = document.createElement('div');
+  row.className = 'repeatable-row';
+  row.innerHTML = `
+    <button class="remove-row" onclick="this.parentElement.remove()" title="Remove">&times;</button>
+    <div class="form-grid-2">
+      <div class="form-field">
+        <label>Action</label>
+        <input type="text" placeholder="What needs to be done?" data-act="action">
+      </div>
+      <div class="form-field">
+        <label>Owner</label>
+        <input type="text" placeholder="e.g. DevOps Team" data-act="owner">
+      </div>
+    </div>
+    <div class="form-grid-3">
+      <div class="form-field">
+        <label>Due (label)</label>
+        <input type="text" placeholder="e.g. Next sprint" data-act="due">
+      </div>
+      <div class="form-field">
+        <label>Due date</label>
+        <input type="text" placeholder="e.g. Aug 2025" data-act="dueDate">
+      </div>
+      <div class="form-field">
+        <label>Status</label>
+        <select data-act="status">
+          <option value="open">Open</option>
+          <option value="progress">In Progress</option>
+          <option value="done">Done</option>
+        </select>
+      </div>
+    </div>`;
+  list.appendChild(row);
+}
+
+function addLessonRow() {
+  const list = document.getElementById('nrca-lessons-list');
+  const row = document.createElement('div');
+  row.className = 'repeatable-row';
+  row.innerHTML = `
+    <button class="remove-row" onclick="this.parentElement.remove()" title="Remove">&times;</button>
+    <div class="form-field">
+      <label>Lesson learned</label>
+      <input type="text" placeholder="e.g. DNS eliminates this class of failure entirely.">
+    </div>`;
+  list.appendChild(row);
+}
+
+function submitNewRCA() {
+  const id = document.getElementById('nrca-id').value.trim();
+  const title = document.getElementById('nrca-title').value.trim();
+  const service = document.getElementById('nrca-service').value;
+  const severity = document.getElementById('nrca-severity').value;
+
+  if (!id || !title || !service || !severity) {
+    alert('Please fill in at least: Incident ID, Title, Service, and Severity.');
+    return;
+  }
+
+  const key = id.toLowerCase().replace(/[^a-z0-9]/g, '-');
+
+  // Collect impact
+  const impact = [...document.getElementById('nrca-impact-list').querySelectorAll('.repeatable-row')]
+    .map(r => r.querySelector('input').value.trim()).filter(Boolean);
+
+  // Collect timeline
+  const timeline = [...document.getElementById('nrca-timeline-list').querySelectorAll('.repeatable-row')]
+    .map(r => ({
+      time: r.querySelector('[data-tl="time"]').value.trim(),
+      key: r.querySelector('[data-tl="key"]').checked,
+      text: r.querySelector('[data-tl="text"]').value.trim()
+    })).filter(e => e.time || e.text);
+
+  // Collect RCA
+  const rca = [...document.getElementById('nrca-rca-list').querySelectorAll('.repeatable-row')]
+    .map(r => ({
+      category: r.querySelector('[data-rca="category"]').value,
+      possible: r.querySelector('[data-rca="possible"]').value.trim(),
+      findings: r.querySelector('[data-rca="findings"]').value.trim(),
+      evidence: r.querySelector('[data-rca="evidence"]').value.trim()
+    })).filter(e => e.possible || e.findings);
+
+  // Collect actions
+  const actions = [...document.getElementById('nrca-actions-list').querySelectorAll('.repeatable-row')]
+    .map(r => ({
+      action: r.querySelector('[data-act="action"]').value.trim(),
+      owner: r.querySelector('[data-act="owner"]').value.trim(),
+      due: r.querySelector('[data-act="due"]').value.trim(),
+      dueDate: r.querySelector('[data-act="dueDate"]').value.trim(),
+      status: r.querySelector('[data-act="status"]').value
+    })).filter(e => e.action);
+
+  // Collect lessons
+  const lessons = [...document.getElementById('nrca-lessons-list').querySelectorAll('.repeatable-row')]
+    .map(r => r.querySelector('input').value.trim()).filter(Boolean);
+
+  rcaData[key] = {
+    id,
+    sidebarTitle: document.getElementById('nrca-sidebartitle').value.trim() || title,
+    title,
+    service,
+    date: document.getElementById('nrca-date').value.trim(),
+    severity,
+    status: document.getElementById('nrca-status').value,
+    component: document.getElementById('nrca-component').value.trim(),
+    ticket: document.getElementById('nrca-ticket').value.trim() || 'internal',
+    fixBy: document.getElementById('nrca-fixby').value.trim(),
+    summary: document.getElementById('nrca-summary').value.trim(),
+    impact, timeline, rca, actions, lessons
+  };
+
+  renderSidebar();
+  selectRCA(key);
+  closeNewRCAForm();
+
+  const toast = document.getElementById('copyToast');
+  toast.textContent = 'New postmortem added!';
+  toast.style.opacity = '1';
+  setTimeout(() => { toast.style.opacity = '0'; toast.textContent = 'Link copied to clipboard'; }, 2500);
 }
 
 // ─── Init ──────────────────────────────────────────────────────────────────────
 // renderSidebar() is called when entering the portal, not on page load
 </script>
   <div class="copy-toast" id="copyToast">Link copied to clipboard</div>
+
+  <!-- ── New RCA Modal ── -->
+  <div class="new-rca-overlay" id="newRCAOverlay" onclick="handleNewRCAOverlayClick(event)">
+    <div class="new-rca-modal" id="newRCAModal">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <h2>+ New Postmortem</h2>
+        <button onclick="closeNewRCAForm()" style="background:none;border:none;color:var(--text-muted);font-size:22px;cursor:pointer;line-height:1;padding:4px 8px;border-radius:6px;" title="Close">&times;</button>
+      </div>
+
+      <!-- METADATA -->
+      <div>
+        <div class="modal-section-title">Incident Details</div>
+        <div class="form-grid-2" style="margin-bottom:14px;">
+          <div class="form-field">
+            <label>Incident ID</label>
+            <input type="text" id="nrca-id" placeholder="e.g. RCA-CCA-005">
+          </div>
+          <div class="form-field">
+            <label>Title</label>
+            <input type="text" id="nrca-title" placeholder="Short descriptive title">
+          </div>
+        </div>
+        <div class="form-grid-3" style="margin-bottom:14px;">
+          <div class="form-field">
+            <label>Service</label>
+            <select id="nrca-service">
+              <option value="">Select service</option>
+              <option>CCA</option>
+              <option>EIA</option>
+              <option>EPDW</option>
+              <option>WP</option>
+              <option>Common Services</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>Severity</label>
+            <select id="nrca-severity">
+              <option value="">Select severity</option>
+              <option>P1</option>
+              <option>P2</option>
+              <option>P3</option>
+              <option>P4</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>Status</label>
+            <select id="nrca-status">
+              <option>Resolved</option>
+              <option>Open</option>
+              <option>Under Investigation</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-grid-3">
+          <div class="form-field">
+            <label>Date</label>
+            <input type="text" id="nrca-date" placeholder="e.g. Jul 16, 2025">
+          </div>
+          <div class="form-field">
+            <label>Component</label>
+            <input type="text" id="nrca-component" placeholder="e.g. Authentication / Okta">
+          </div>
+          <div class="form-field">
+            <label>Fixed By</label>
+            <input type="text" id="nrca-fixby" placeholder="e.g. DevOps Team">
+          </div>
+        </div>
+        <div class="form-grid-2" style="margin-top:14px;">
+          <div class="form-field">
+            <label>Ticket (EESS number or "internal")</label>
+            <input type="text" id="nrca-ticket" placeholder="e.g. EESS-160 or internal">
+          </div>
+          <div class="form-field">
+            <label>Sidebar Title (short label)</label>
+            <input type="text" id="nrca-sidebartitle" placeholder="e.g. Disk Full Issue">
+          </div>
+        </div>
+      </div>
+
+      <!-- SUMMARY -->
+      <div>
+        <div class="modal-section-title">Summary</div>
+        <div class="form-field">
+          <label>What happened?</label>
+          <textarea id="nrca-summary" rows="4" placeholder="Describe the incident in detail — what failed, when, and how it was resolved."></textarea>
+        </div>
+      </div>
+
+      <!-- IMPACT -->
+      <div>
+        <div class="modal-section-title">Impact</div>
+        <div class="repeatable-section" id="nrca-impact-list"></div>
+        <button class="add-row-btn" onclick="addImpactRow()">+ Add impact item</button>
+      </div>
+
+      <!-- TIMELINE -->
+      <div>
+        <div class="modal-section-title">Timeline</div>
+        <div class="repeatable-section" id="nrca-timeline-list"></div>
+        <button class="add-row-btn" onclick="addTimelineRow()">+ Add timeline event</button>
+      </div>
+
+      <!-- RCA TABLE -->
+      <div>
+        <div class="modal-section-title">Root Cause Analysis</div>
+        <div class="repeatable-section" id="nrca-rca-list"></div>
+        <button class="add-row-btn" onclick="addRCARow()">+ Add RCA entry</button>
+      </div>
+
+      <!-- ACTION ITEMS -->
+      <div>
+        <div class="modal-section-title">Action Items</div>
+        <div class="repeatable-section" id="nrca-actions-list"></div>
+        <button class="add-row-btn" onclick="addActionRow()">+ Add action item</button>
+      </div>
+
+      <!-- LESSONS LEARNED -->
+      <div>
+        <div class="modal-section-title">Lessons Learned</div>
+        <div class="repeatable-section" id="nrca-lessons-list"></div>
+        <button class="add-row-btn" onclick="addLessonRow()">+ Add lesson</button>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn" onclick="closeNewRCAForm()" style="background:var(--bg-secondary);color:var(--text-muted);border:1px solid var(--border);">Cancel</button>
+        <button class="btn btn-primary" onclick="submitNewRCA()">Add to Portal</button>
+      </div>
+    </div>
+  </div>
 
   <!-- ── Status Change Approval Modal ── -->
   <div class="approval-overlay" id="approvalOverlay" onclick="if(event.target===this&&document.getElementById('approvalButtons').style.display!=='none')closeApprovalModal()">
