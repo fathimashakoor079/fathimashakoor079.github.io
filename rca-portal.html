@@ -1,0 +1,1965 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blameless Postmortems | EPYC Operations</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --teal:         #00C4C4;
+      --teal-dark:    #009999;
+      --teal-dim:     rgba(0,196,196,0.12);
+      --bg-primary:   #0d1117;
+      --bg-secondary: #0f1520;
+      --bg-card:      #161d2e;
+      --bg-sidebar:   #0f1520;
+      --border:       #1e2a3a;
+      --text-primary: #ffffff;
+      --text-muted:   #7a8fa6;
+      --text-accent:  #00C4C4;
+      --sidebar-w:    300px;
+      --nav-h:        60px;
+      --font:         'Segoe UI', Arial, sans-serif;
+    }
+
+    body {
+      font-family: var(--font);
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ── Top Nav ── */
+    nav {
+      height: var(--nav-h);
+      background: #080d14;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      padding: 0 28px;
+      gap: 16px;
+      flex-shrink: 0;
+      z-index: 10;
+    }
+
+    .nav-logo { display: flex; align-items: center; gap: 10px; }
+    .nav-logo .amd-wordmark { font-size: 20px; font-weight: 900; color: #fff; letter-spacing: 1px; font-family: Arial, sans-serif; line-height: 1; }
+    .nav-divider { width: 1px; height: 24px; background: var(--border); }
+    .nav-title { font-size: 14px; color: var(--text-muted); letter-spacing: 0.5px; }
+
+    .nav-search-wrap {
+      margin-left: auto;
+      position: relative;
+      width: 320px;
+    }
+    .nav-search {
+      display: flex;
+      align-items: center;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 12px;
+      gap: 8px;
+      width: 100%;
+      transition: border-color 0.2s;
+    }
+    .nav-search:focus-within { border-color: var(--teal); }
+    .nav-search input { background: none; border: none; outline: none; color: var(--text-primary); font-family: var(--font); font-size: 13px; width: 100%; }
+    .nav-search input::placeholder { color: var(--text-muted); }
+    .search-icon { color: var(--text-muted); font-size: 14px; }
+    .kbd { font-size: 10px; color: var(--text-muted); background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 3px; padding: 1px 5px; }
+
+    .search-dropdown {
+      display: none;
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      right: 0;
+      background: var(--bg-card);
+      border: 1px solid var(--teal);
+      border-radius: 8px;
+      overflow: hidden;
+      z-index: 999;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    }
+    .search-dropdown.visible { display: block; }
+    .search-result-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      cursor: pointer;
+      border-bottom: 1px solid var(--border);
+      transition: background 0.12s;
+    }
+    .search-result-item:last-child { border-bottom: none; }
+    .search-result-item:hover, .search-result-item.focused { background: var(--teal-dim); }
+    .search-result-svc { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: var(--teal); width: 60px; flex-shrink: 0; }
+    .search-result-title { font-size: 13px; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .search-result-date { font-size: 11px; color: var(--text-muted); margin-left: auto; flex-shrink: 0; }
+
+    /* ── Layout ── */
+    .layout { display: flex; flex: 1; overflow: hidden; }
+
+    /* ── Sidebar ── */
+    aside {
+      width: var(--sidebar-w);
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .sidebar-header {
+      padding: 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sidebar-header h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--text-muted); font-weight: 600; }
+
+    .badge { font-size: 10px; background: var(--teal-dim); color: var(--teal); border: 1px solid var(--teal); border-radius: 10px; padding: 1px 8px; font-weight: 700; }
+
+    .sidebar-nav-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 14px;
+      margin: 6px 8px 2px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-muted);
+      transition: all 0.15s;
+    }
+    .sidebar-nav-item:hover { background: var(--bg-card); border-color: var(--border); color: var(--text-primary); }
+    .sidebar-nav-item.active { background: var(--teal-dim); border-color: var(--teal); color: var(--teal); }
+    .sidebar-nav-item .nav-item-icon { font-size: 14px; }
+    .sidebar-nav-item .nav-item-badge { margin-left: auto; font-size: 10px; background: rgba(254,202,87,0.15); color: #feca57; border: 1px solid rgba(254,202,87,0.3); border-radius: 8px; padding: 1px 7px; font-weight: 700; }
+    .sidebar-nav-divider { height: 1px; background: var(--border); margin: 6px 14px; }
+
+    .file-list { overflow-y: auto; flex: 1; padding: 8px 0; }
+    .file-list::-webkit-scrollbar { width: 4px; }
+    .file-list::-webkit-scrollbar-track { background: transparent; }
+    .file-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+    /* ── Group header ── */
+    .group-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 14px 6px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .group-header:hover .group-label { color: var(--teal); }
+
+    .group-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 1.5px;
+      color: var(--text-muted);
+      transition: color 0.15s;
+    }
+
+    .group-meta { display: flex; align-items: center; gap: 6px; }
+    .group-count { font-size: 10px; color: var(--text-muted); background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 1px 6px; }
+    .group-chevron { font-size: 10px; color: var(--text-muted); transition: transform 0.2s; }
+    .group-chevron.open { transform: rotate(90deg); }
+
+    .group-items { overflow: hidden; transition: max-height 0.25s ease; }
+    .group-items.collapsed { max-height: 0 !important; }
+
+    /* ── File item ── */
+    .file-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 9px 14px 9px 22px;
+      margin: 2px 8px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      transition: all 0.15s;
+    }
+    .file-item:hover { background: var(--bg-card); border-color: var(--border); }
+    .file-item.active { background: var(--teal-dim); border-color: var(--teal); }
+
+    .file-name { font-size: 13px; font-weight: 500; color: var(--text-primary); line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .file-item.active .file-name { color: var(--teal); }
+
+    .file-meta { display: flex; gap: 8px; align-items: center; }
+    .file-date { font-size: 11px; color: var(--text-muted); }
+
+    .severity { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 3px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .sev-p0 { background: rgba(255,80,80,0.12); color: #ff6b6b; border: 1px solid rgba(255,80,80,0.3); }
+    .sev-p1 { background: rgba(255,159,67,0.12); color: #ff9f43; border: 1px solid rgba(255,159,67,0.3); }
+    .sev-p2 { background: rgba(254,202,87,0.12); color: #feca57; border: 1px solid rgba(254,202,87,0.3); }
+    .sev-p3 { background: rgba(108,92,231,0.12); color: #a29bfe; border: 1px solid rgba(108,92,231,0.3); }
+
+    /* ── Main ── */
+    main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+
+    .content-toolbar {
+      padding: 12px 24px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: var(--bg-secondary);
+      flex-shrink: 0;
+    }
+    .content-toolbar h1 { font-size: 16px; font-weight: 600; }
+    .toolbar-tag { font-size: 11px; color: var(--text-muted); background: var(--bg-card); border: 1px solid var(--border); padding: 2px 8px; border-radius: 4px; }
+    .toolbar-actions { margin-left: auto; display: flex; gap: 8px; }
+
+    .btn { font-family: var(--font); font-size: 12px; padding: 5px 14px; border-radius: 5px; cursor: pointer; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-muted); transition: all 0.15s; }
+    .btn:hover { border-color: var(--teal); color: var(--teal); }
+    .btn-primary { background: var(--teal); border-color: var(--teal); color: #0d1117; font-weight: 700; }
+    .btn-primary:hover { background: var(--teal-dark); border-color: var(--teal-dark); color: #0d1117; }
+
+    /* ── Doc area ── */
+    .doc-area { flex: 1; overflow-y: auto; padding: 32px 48px; }
+    .doc-area::-webkit-scrollbar { width: 5px; }
+    .doc-area::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+    /* ── RCA Document ── */
+    .rca-header { border-bottom: 2px solid var(--teal); padding-bottom: 20px; margin-bottom: 32px; }
+    .rca-header .incident-id { font-size: 11px; color: var(--teal); letter-spacing: 1px; text-transform: uppercase; font-weight: 700; margin-bottom: 8px; }
+    .rca-header h2 { font-size: 24px; font-weight: 700; margin-bottom: 16px; }
+
+    .meta-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+    .meta-item { display: flex; flex-direction: column; gap: 2px; }
+    .meta-label { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted); }
+    .meta-value { font-size: 13px; font-weight: 500; }
+
+    .rca-section { margin-bottom: 28px; }
+    .rca-section h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--teal); font-weight: 700; margin-bottom: 12px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+    .rca-section p { font-size: 14px; color: #d0d0d0; line-height: 1.7; }
+    .rca-section ul { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+    .rca-section ul li { font-size: 14px; color: #d0d0d0; line-height: 1.6; padding-left: 16px; position: relative; }
+    .rca-section ul li::before { content: '–'; position: absolute; left: 0; color: var(--teal); }
+
+    /* Timeline */
+    .timeline { display: flex; flex-direction: column; gap: 0; }
+    .timeline-item { display: flex; gap: 16px; position: relative; padding-bottom: 16px; }
+    .timeline-item:last-child { padding-bottom: 0; }
+    .tl-time { font-size: 11px; color: var(--text-muted); width: 80px; flex-shrink: 0; padding-top: 2px; text-align: right; }
+    .tl-dot-col { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
+    .tl-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border); flex-shrink: 0; margin-top: 4px; }
+    .timeline-item.key .tl-dot { background: var(--teal); }
+    .tl-line { width: 1px; flex: 1; background: var(--border); margin-top: 4px; }
+    .timeline-item:last-child .tl-line { display: none; }
+    .tl-text { font-size: 13px; color: #d0d0d0; line-height: 1.5; }
+
+    /* RCA table */
+    .rca-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 4px; }
+    .rca-table th { text-align: left; padding: 8px 12px; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted); border-bottom: 1px solid var(--border); }
+    .rca-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); color: #d0d0d0; vertical-align: top; }
+    .rca-table tr:last-child td { border-bottom: none; }
+    .rca-table td:first-child { color: var(--teal); font-weight: 600; white-space: nowrap; }
+
+    /* Action items table */
+    .action-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .action-table th { text-align: left; padding: 8px 12px; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted); border-bottom: 1px solid var(--border); }
+    .action-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); color: #d0d0d0; vertical-align: top; }
+    .action-table tr:last-child td { border-bottom: none; }
+
+    .status-pill { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 10px; text-transform: uppercase; }
+    .status-open     { background: rgba(254,202,87,0.12); color: #feca57; border: 1px solid rgba(254,202,87,0.3); }
+    .status-progress { background: rgba(84,160,255,0.12); color: #54a0ff; border: 1px solid rgba(84,160,255,0.3); }
+    .status-done     { background: var(--teal-dim); color: var(--teal); border: 1px solid rgba(0,191,179,0.35); }
+
+    /* ── Sidebar filters ── */
+    .sidebar-filters {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .filter-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .filter-label { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted); width: 44px; flex-shrink: 0; }
+    .filter-chips { display: flex; gap: 4px; flex-wrap: wrap; }
+    .filter-chip {
+      font-size: 10px; font-weight: 700; padding: 2px 9px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--bg-card);
+      color: var(--text-muted); cursor: pointer; font-family: var(--font);
+      transition: all 0.15s; text-transform: uppercase; letter-spacing: 0.5px;
+    }
+    .filter-chip:hover { border-color: var(--teal); color: var(--teal); }
+    .filter-chip.fc-active { background: var(--teal-dim); border-color: var(--teal); color: var(--teal); }
+    .filter-chip.fc-p1.fc-active { background: rgba(255,159,67,0.15); border-color: #ff9f43; color: #ff9f43; }
+    .filter-chip.fc-p2.fc-active { background: rgba(254,202,87,0.15); border-color: #feca57; color: #feca57; }
+    .filter-chip.fc-p3.fc-active { background: rgba(162,155,254,0.15); border-color: #a29bfe; color: #a29bfe; }
+
+    /* ── Action Items panel ── */
+    .ai-panel { padding: 32px 48px; }
+    .ai-panel h2 { font-size: 20px; font-weight: 700; margin-bottom: 6px; }
+    .ai-panel .ai-sub { font-size: 13px; color: var(--text-muted); margin-bottom: 24px; }
+    .ai-filters { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+    .ai-filter-chip {
+      font-size: 11px; padding: 4px 12px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--bg-card);
+      color: var(--text-muted); cursor: pointer; font-family: var(--font); transition: all 0.15s;
+    }
+    .ai-filter-chip:hover, .ai-filter-chip.fc-active { border-color: var(--teal); color: var(--teal); background: var(--teal-dim); }
+
+    /* filter/sort dropdown */
+    .ai-dropdown-wrap { position: relative; }
+    .ai-dropdown-btn {
+      font-family: var(--font); font-size: 12px; padding: 5px 14px;
+      border-radius: 5px; cursor: pointer; border: 1px solid var(--border);
+      background: var(--bg-card); color: var(--text-muted);
+      display: flex; align-items: center; gap: 6px; transition: all 0.15s;
+    }
+    .ai-dropdown-btn:hover, .ai-dropdown-btn.active { border-color: var(--teal); color: var(--teal); }
+    .ai-dropdown-btn .ai-btn-arrow { font-size: 9px; }
+    .ai-dropdown-menu {
+      display: none; position: absolute; top: calc(100% + 6px); left: 0;
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: 8px; overflow: hidden; z-index: 999; min-width: 150px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    }
+    .ai-dropdown-menu.visible { display: block; }
+    .ai-dropdown-option {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 9px 14px; cursor: pointer; font-size: 13px;
+      color: var(--text-primary); border-bottom: 1px solid var(--border);
+      transition: background 0.12s; font-family: var(--font);
+      background: none; border-left: none; border-right: none; border-top: none;
+      width: 100%; text-align: left;
+    }
+    .ai-dropdown-option:last-child { border-bottom: none; }
+    .ai-dropdown-option:hover { background: var(--teal-dim); color: var(--teal); }
+    .ai-dropdown-option.selected { color: var(--teal); }
+    .ai-dropdown-option .opt-indicator { font-size: 11px; color: var(--teal); }
+    .ai-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .ai-table th { text-align: left; padding: 8px 12px; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted); border-bottom: 1px solid var(--border); }
+    .ai-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); color: #d0d0d0; vertical-align: top; }
+    .ai-table tr:last-child td { border-bottom: none; }
+    .ai-table tr:hover td { background: var(--bg-card); }
+    .ai-rca-link { color: var(--teal); cursor: pointer; font-size: 11px; text-decoration: none; font-weight: 600; }
+    .ai-rca-link:hover { text-decoration: underline; }
+    .ai-empty { text-align: center; padding: 48px; color: var(--text-muted); font-size: 14px; }
+
+    /* ── Status change pill (ops only) ── */
+    .status-pill-btn {
+      font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 10px;
+      text-transform: uppercase; cursor: pointer; font-family: var(--font);
+      display: inline-flex; align-items: center; gap: 5px; transition: opacity 0.15s;
+      border: 1px solid; background: none;
+    }
+    .status-pill-btn:hover { opacity: 0.75; }
+    .status-pill-btn.status-open     { background: rgba(254,202,87,0.12); color: #feca57; border-color: rgba(254,202,87,0.3); }
+    .status-pill-btn.status-progress { background: rgba(84,160,255,0.12); color: #54a0ff; border-color: rgba(84,160,255,0.3); }
+    .status-pill-btn.status-done     { background: var(--teal-dim); color: var(--teal); border-color: rgba(0,196,196,0.35); }
+
+    /* ── Approval modal ── */
+    .approval-overlay {
+      display: none; position: fixed; inset: 0;
+      background: rgba(0,0,0,0.6); z-index: 2000;
+      align-items: center; justify-content: center;
+    }
+    .approval-overlay.visible { display: flex; }
+    .approval-modal {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 32px 36px; width: 420px;
+      display: flex; flex-direction: column; gap: 18px;
+      box-shadow: 0 16px 48px rgba(0,0,0,0.5);
+    }
+    .approval-modal h3 { font-size: 16px; font-weight: 700; color: var(--text-primary); }
+    .approval-modal p  { font-size: 13px; color: #d0d0d0; line-height: 1.6; }
+    .approval-modal .approval-detail {
+      background: var(--bg-secondary); border: 1px solid var(--border);
+      border-radius: 8px; padding: 12px 16px; font-size: 13px; color: var(--text-muted);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .approval-modal .approval-detail span { color: var(--text-primary); font-weight: 500; }
+    .approval-modal .approval-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 4px; }
+    .approval-pending {
+      background: rgba(84,160,255,0.08); border: 1px solid rgba(84,160,255,0.25);
+      border-radius: 8px; padding: 10px 14px; font-size: 12px; color: #54a0ff;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .approval-pending .spinner {
+      width: 14px; height: 14px; border: 2px solid rgba(84,160,255,0.3);
+      border-top-color: #54a0ff; border-radius: 50%;
+      animation: spin 0.8s linear infinite; flex-shrink: 0;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .approval-approved {
+      background: var(--teal-dim); border: 1px solid rgba(0,196,196,0.3);
+      border-radius: 8px; padding: 10px 14px; font-size: 12px; color: var(--teal);
+      display: flex; align-items: center; gap: 8px;
+    }
+
+    /* ── Copy link ── */
+    .copy-link-btn {
+      background: none; border: none; cursor: pointer; padding: 2px 6px;
+      color: var(--text-muted); font-size: 13px; border-radius: 4px;
+      transition: all 0.15s; vertical-align: middle; margin-left: 6px;
+      font-family: var(--font);
+    }
+    .copy-link-btn:hover { color: var(--teal); background: var(--teal-dim); }
+    .copy-toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+      background: var(--bg-card); border: 1px solid var(--teal); color: var(--teal);
+      padding: 8px 20px; border-radius: 8px; font-size: 13px; font-weight: 600;
+      z-index: 9999; opacity: 0; transition: opacity 0.2s; pointer-events: none;
+    }
+    .copy-toast.show { opacity: 1; }
+
+    /* ── Export dropdown ── */
+    .export-wrap { position: relative; }
+    .export-menu {
+      display: none;
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 0;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      z-index: 999;
+      min-width: 180px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    }
+    .export-menu.visible { display: block; }
+    .export-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 16px;
+      cursor: pointer;
+      font-size: 13px;
+      color: var(--text-primary);
+      border-bottom: 1px solid var(--border);
+      transition: background 0.12s;
+      font-family: var(--font);
+      background: none;
+      border-left: none;
+      border-right: none;
+      border-top: none;
+      width: 100%;
+      text-align: left;
+    }
+    .export-item:last-child { border-bottom: none; }
+    .export-item:hover { background: var(--teal-dim); color: var(--teal); }
+    .export-item .export-icon { font-size: 15px; width: 20px; text-align: center; }
+
+    /* Empty / welcome state */
+    .empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: var(--text-muted); gap: 12px; }
+    .empty-state .icon { font-size: 48px; opacity: 0.3; }
+    .empty-state p { font-size: 14px; }
+
+    /* ── Landing Page ── */
+    #landingPage {
+      position: fixed; inset: 0;
+      background: var(--bg-primary);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      gap: 0;
+    }
+
+    .landing-logo {
+      font-size: 32px;
+      font-weight: 900;
+      letter-spacing: 1px;
+      color: #fff;
+      font-family: Arial, sans-serif;
+      margin-bottom: 6px;
+    }
+
+    .landing-sub {
+      font-size: 13px;
+      color: var(--text-muted);
+      letter-spacing: 0.5px;
+      margin-bottom: 56px;
+    }
+
+    .landing-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 40px 48px;
+      width: 460px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .landing-card h1 {
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--text-primary);
+      text-align: center;
+    }
+
+    .landing-card p {
+      font-size: 13px;
+      color: var(--text-muted);
+      text-align: center;
+      line-height: 1.6;
+    }
+
+    .role-buttons {
+      display: flex;
+      gap: 14px;
+      width: 100%;
+    }
+
+    .role-btn {
+      flex: 1;
+      padding: 18px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-secondary);
+      color: var(--text-primary);
+      cursor: pointer;
+      font-family: var(--font);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.2s;
+      text-align: center;
+    }
+
+    .role-btn:hover {
+      border-color: var(--teal);
+      background: var(--teal-dim);
+    }
+
+    .role-btn.selected {
+      border-color: var(--teal);
+      background: var(--teal-dim);
+    }
+
+    .role-btn .role-icon { font-size: 28px; }
+    .role-btn .role-name { font-size: 14px; font-weight: 600; }
+    .role-btn .role-desc { font-size: 11px; color: var(--text-muted); line-height: 1.4; }
+
+    /* ── Login Form ── */
+    #loginForm {
+      display: none;
+      flex-direction: column;
+      gap: 14px;
+      width: 100%;
+    }
+
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .form-group label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .form-group input {
+      background: var(--bg-primary);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 10px 14px;
+      color: var(--text-primary);
+      font-family: var(--font);
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+
+    .form-group input:focus { border-color: var(--teal); }
+
+    .login-error {
+      font-size: 12px;
+      color: #ff6b6b;
+      text-align: center;
+      display: none;
+    }
+
+    .login-submit {
+      width: 100%;
+      padding: 11px;
+      border-radius: 7px;
+      border: none;
+      background: var(--teal);
+      color: #0d1117;
+      font-family: var(--font);
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+
+    .login-submit:hover { background: var(--teal-dark); }
+
+    .back-link {
+      font-size: 12px;
+      color: var(--text-muted);
+      cursor: pointer;
+      text-align: center;
+      text-decoration: underline;
+      background: none;
+      border: none;
+      font-family: var(--font);
+    }
+
+    .back-link:hover { color: var(--teal); }
+
+    /* ── Portal (hidden until login) ── */
+    #portalWrap { display: none; flex-direction: column; height: 100vh; }
+
+    /* read-only: hide edit controls */
+    body.read-only .edit-only { display: none !important; }
+  </style>
+</head>
+<body>
+
+  <!-- ══════════════════════════════════════════
+       LANDING PAGE
+  ══════════════════════════════════════════ -->
+  <div id="landingPage">
+    <div class="landing-logo">AMD</div>
+    <div class="landing-sub">EPYC Operations &nbsp;·&nbsp; Blameless Postmortems</div>
+
+    <div class="landing-card">
+      <h1>Welcome</h1>
+      <p>Select how you are accessing this portal.</p>
+
+      <div class="role-buttons">
+        <button class="role-btn" id="btnOps" onclick="selectRole('ops')">
+          <span class="role-icon">&#128101;</span>
+          <span class="role-name">Ops Team</span>
+          <span class="role-desc">Full access — view, write, and edit RCAs</span>
+        </button>
+        <button class="role-btn" id="btnViewer" onclick="selectRole('viewer')">
+          <span class="role-icon">&#128065;</span>
+          <span class="role-name">Viewer</span>
+          <span class="role-desc">Read-only access to all RCA documents</span>
+        </button>
+      </div>
+
+      <!-- Login form (shown after selecting Ops Team) -->
+      <div id="loginForm">
+        <div class="form-group">
+          <label>Username</label>
+          <input type="text" id="loginUser" placeholder="Enter your username" autocomplete="username" />
+        </div>
+        <div class="form-group">
+          <label>Password</label>
+          <input type="password" id="loginPass" placeholder="Enter your password" autocomplete="current-password" />
+        </div>
+        <div class="login-error" id="loginError">Incorrect username or password. Try again.</div>
+        <button class="login-submit" onclick="submitLogin()">Sign In</button>
+        <button class="back-link" onclick="resetRole()">&#8592; Back</button>
+      </div>
+
+      <!-- Viewer direct access -->
+      <div id="viewerAction" style="display:none;width:100%;">
+        <button class="login-submit" onclick="enterPortal('viewer')">Continue as Viewer</button>
+        <button class="back-link" style="margin-top:10px;display:block;" onclick="resetRole()">&#8592; Back</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════
+       PORTAL (shown after login)
+  ══════════════════════════════════════════ -->
+  <div id="portalWrap" style="display:none;flex-direction:column;height:100vh;">
+
+  <nav>
+    <div class="nav-logo">
+      <span class="amd-wordmark">AMD</span>
+    </div>
+    <div class="nav-divider"></div>
+    <span class="nav-title">EPYC Operations &nbsp;/&nbsp; Postmortems (RCA)</span>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:8px;">
+      <button class="btn btn-primary edit-only" style="display:flex;align-items:center;gap:6px;font-size:13px;padding:6px 16px;" onclick="openNewRCAForm()">
+        <span style="font-size:16px;line-height:1;">&#43;</span> New Postmortem
+      </button>
+    </div>
+    <div class="nav-search-wrap" style="margin-left:12px;">
+      <div class="nav-search">
+        <span class="search-icon">&#9906;</span>
+        <input type="text" id="searchInput" placeholder="Search RCAs by title, service, or date…" autocomplete="off" />
+      </div>
+      <div class="search-dropdown" id="searchDropdown"></div>
+    </div>
+    <div id="roleIndicator" style="font-size:11px;color:var(--text-muted);border:1px solid var(--border);border-radius:5px;padding:3px 10px;margin-left:8px;"></div>
+    <button class="btn" style="margin-left:8px;" onclick="signOut()">Sign Out</button>
+  </nav>
+
+  <div class="layout" style="flex:1;overflow:hidden;">
+
+    <!-- ── LEFT SIDEBAR ── -->
+    <aside>
+      <div class="sidebar-header">
+        <h2>RCA Documents</h2>
+        <span class="badge" id="totalBadge">8</span>
+      </div>
+      <div class="sidebar-filters">
+        <div class="filter-row">
+          <span class="filter-label">Severity</span>
+          <div class="filter-chips">
+            <button class="filter-chip fc-active" onclick="setFilter('severity','')">All</button>
+            <button class="filter-chip fc-p1" onclick="setFilter('severity','P1')">P1</button>
+            <button class="filter-chip fc-p2" onclick="setFilter('severity','P2')">P2</button>
+            <button class="filter-chip fc-p3" onclick="setFilter('severity','P3')">P3</button>
+          </div>
+        </div>
+        <div class="filter-row">
+          <span class="filter-label">Status</span>
+          <div class="filter-chips">
+            <button class="filter-chip fc-active" onclick="setFilter('status','')">All</button>
+            <button class="filter-chip" onclick="setFilter('status','Resolved')">Resolved</button>
+            <button class="filter-chip" onclick="setFilter('status','Under Investigation')">Open</button>
+          </div>
+        </div>
+      </div>
+      <div class="file-list" id="fileList"></div>
+      <div style="border-top:1px solid var(--border);margin:0 8px;padding:4px 0 4px;">
+        <div class="sidebar-nav-item" id="actionItemsNavBtn" onclick="showActionItems()" style="margin:2px 0;">
+          <span class="nav-item-icon" style="color:var(--teal);font-size:14px;">&#9679;</span>
+          <span>Action Items</span>
+          <span class="nav-item-badge" id="openActionCount">0</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ── RIGHT: Document Viewer ── -->
+    <main id="mainPanel">
+      <div class="empty-state">
+        <div class="icon">&#128196;</div>
+        <p>Select an RCA from the left to view it.</p>
+      </div>
+    </main>
+
+  </div>
+
+  </div><!-- /portalWrap -->
+
+
+<script>
+// ─── RCA Data ────────────────────────────────────────────────────────────────
+const rcaData = {
+
+  'cs-invalid-token': {
+    id: 'RCA-CS-001',
+    sidebarTitle: 'API Setup Failure',
+    title: 'Invalid Token Provided — API Startup Failure',
+    service: 'Common Services',
+    date: '2024',
+    severity: 'P2',
+    status: 'Resolved',
+    component: 'API / Gunicorn',
+    ticket: 'internal',
+    fixBy: 'Sreeni (API)',
+    summary: 'The Common Services API could not start via Gunicorn after a deployment because the latest requirements.txt was not run. This caused an invalid token error on all downstream services depending on the API.',
+    impact: [
+      'Common Services API failed to start with Gunicorn.',
+      'All dependent services received "Invalid Token" errors.',
+      'Deployment was blocked until the fix was applied.'
+    ],
+    timeline: [
+      { time: 'Deployment', key: true, text: 'New version of Common Services deployed.' },
+      { time: 'Post-deploy', key: false, text: 'API fails to start — Gunicorn reports invalid token errors.' },
+      { time: 'Investigation', key: false, text: 'Root cause identified: latest requirements.txt was not executed during deployment.' },
+      { time: 'Fix', key: true, text: 'Updated requirements.txt installed. API started successfully.' }
+    ],
+    rca: [
+      { category: 'Technology', possible: 'Missing dependency install step', findings: 'Latest requirements.txt was not run for Common Services, preventing Gunicorn from starting the API correctly.', evidence: 'Deployment logs showed outdated package versions causing token mismatch.' },
+      { category: 'Process', possible: 'No CI/CD enforcement', findings: 'Dependency installation step was manual and not enforced in the pipeline.', evidence: 'Deployment checklist did not include a verification step for requirements.txt.' }
+    ],
+    actions: [
+      { action: 'Standardise requirements.txt execution in CI/CD pipeline', owner: 'DevOps Team', due: 'Next sprint', dueDate: 'Jan 2025', status: 'progress' },
+      { action: 'Add post-deploy smoke test to verify API health before marking deployment complete', owner: 'Sreeni', due: 'Next sprint', dueDate: 'Jan 2025', status: 'open' }
+    ],
+    lessons: [
+      'Deployment steps that are manual and undocumented will eventually be missed.',
+      'CI/CD pipelines should enforce dependency installation automatically — not rely on developer memory.',
+      'A post-deploy API health check would have caught this immediately.'
+    ]
+  },
+
+  'eia-popup': {
+    id: 'RCA-EIA-001',
+    sidebarTitle: 'Release Notes Popup Issue',
+    title: 'Release Notes Popup Not Appearing',
+    service: 'EIA',
+    date: '2024',
+    severity: 'P3',
+    status: 'Resolved',
+    component: 'UI',
+    ticket: 'internal',
+    fixBy: 'Gangappa (UI)',
+    summary: 'The EIA Release Notes popup was not appearing for users after a deployment of EPYC Advisory GA Release v1.4. Users were unable to see the release notes modal on login.',
+    impact: [
+      'Users could not view release notes for the v1.4 deployment.',
+      'No functional service disruption — informational popup only.'
+    ],
+    timeline: [
+      { time: 'v1.4 Deploy', key: true, text: 'EPYC Advisory GA Release v1.4 deployed to production.' },
+      { time: 'Post-deploy', key: false, text: 'Release notes popup not appearing for any user after login.' },
+      { time: 'Reported', key: false, text: 'Issue reported and escalated to UI team.' },
+      { time: 'Fix', key: true, text: 'UI fix applied by Gangappa. Popup rendering restored.' }
+    ],
+    rca: [
+      { category: 'Technology', possible: 'UI rendering issue', findings: 'Release notes popup component failed to render post-deployment.', evidence: 'Issue confirmed on all user accounts — not environment-specific.' }
+    ],
+    actions: [
+      { action: 'Add UI smoke test for release notes popup visibility after each deployment', owner: 'QA / Gangappa', due: 'Next sprint', dueDate: 'Jan 2025', status: 'open' },
+      { action: 'Include popup display check in deployment verification checklist', owner: 'DevOps', due: 'Next sprint', dueDate: 'Jan 2025', status: 'open' }
+    ],
+    lessons: [
+      'Post-deployment verification should include UI-visible elements, not just API health checks.',
+      'A test case for the release notes popup did not exist — gaps in test coverage allowed this to slip through.'
+    ]
+  },
+
+  'cca-ssl': {
+    id: 'RCA-CCA-001',
+    sidebarTitle: 'SSL Session Expired',
+    title: 'SSL / Session Expired — Okta PKCE Misconfiguration',
+    service: 'CCA',
+    date: '2024',
+    severity: 'P2',
+    status: 'Resolved',
+    component: 'Authentication / Okta',
+    ticket: 'internal',
+    fixBy: 'Gangappa (UI)',
+    summary: 'After the EPYC Advisory GA v1.4 deployment, users experienced session timeout and "SSL/Session Expired" errors. The root cause was a misconfigured PKCE property in Okta — set to true instead of false — causing token mismatch between the client and Okta, immediately invalidating user sessions.',
+    impact: [
+      'All CCA users experienced immediate session expiry on login.',
+      'SSL / Session Expired error displayed across the application.',
+      'Users unable to access CCA until the fix was deployed.'
+    ],
+    timeline: [
+      { time: 'v1.4 Deploy', key: true, text: 'EPYC Advisory GA Release v1.4 deployed. Okta configuration pushed with pkce:true.' },
+      { time: 'Post-deploy', key: false, text: 'Users report session expired errors immediately after login.' },
+      { time: 'Investigation', key: false, text: 'Okta configuration reviewed. pkce property found set to true — causing token generation mismatch.' },
+      { time: 'Fix', key: true, text: 'Okta config updated: pkce:true changed to pkce:false. Sessions restored.' }
+    ],
+    rca: [
+      { category: 'Technology', possible: 'Okta PKCE misconfiguration', findings: 'pkce property in Okta config was set to true, causing the generated token to differ from the expected token, triggering immediate session timeout.', evidence: 'Confirmed by reviewing Okta configuration and reproducing the token mismatch.' },
+      { category: 'Process', possible: 'No pre-deploy config verification', findings: 'Okta config was not validated against a known-good checklist before deployment.', evidence: 'Deployment documentation did not include a step to verify the pkce flag value.' }
+    ],
+    actions: [
+      { action: 'Add pkce flag verification step to deployment checklist — deployment blocked if pkce:true', owner: 'DevOps / Gangappa', due: 'Completed', dueDate: 'Dec 2024', status: 'done' },
+      { action: 'All APIs to return actual error messages (not generic SSL errors) to aid debugging', owner: 'Sreeni', due: 'Next sprint', dueDate: 'Jan 2025', status: 'progress' }
+    ],
+    lessons: [
+      'A single boolean flag in an auth config caused a full outage — config values must be part of the deployment checklist.',
+      'Generic "Session Expired" errors masked the real cause. APIs should surface specific error reasons.',
+      'The pkce flag check is now a deployment gate — deployment continues only if pkce:false.'
+    ]
+  },
+
+  'cca-upload': {
+    id: 'RCA-CCA-002',
+    sidebarTitle: 'Data Upload Failure',
+    title: 'EPYC Advisor Data Upload Not Working — Case Sensitivity',
+    service: 'CCA',
+    date: 'Nov 20, 2024',
+    severity: 'P2',
+    status: 'Resolved',
+    component: 'Upload / Data Validation',
+    ticket: 'internal',
+    fixBy: 'Engineering Team',
+    summary: 'A customer was unable to upload a workload template to CCA. The upload failed with an error stating the file should contain Azure-related data. Investigation revealed the customer had used "Azure" in the Cloud column, while the system requires "AZURE" (uppercase). The customer had also created their own template instead of using the one provided by the application.',
+    impact: [
+      'Customer unable to upload their workload template.',
+      'Error message was misleading — did not clearly explain the case-sensitivity requirement.',
+      'Required escalation to support and engineering teams.'
+    ],
+    timeline: [
+      { time: 'Nov 20, 12:06 UTC', key: true, text: 'Customer uploads Azure-related workload file to CCA.' },
+      { time: 'Nov 20, 12:06 UTC', key: false, text: 'Upload fails with error: "The file should contain Azure-related data or update the cloud provider accordingly and try again."' },
+      { time: 'Nov 20', key: false, text: 'Issue escalated to support team.' },
+      { time: 'Nov 20', key: true, text: 'Raj Vignesh confirms root cause: customer used "Azure" instead of "AZURE" in the Cloud column. Template list options are uppercase — customer had created their own template.' }
+    ],
+    rca: [
+      { category: 'Technology', possible: 'Customer used non-standard template', findings: 'Customer uploaded "Azure" (mixed case) in the Cloud column. System validation is case-sensitive and expects "AZURE".', evidence: 'Debugged and confirmed by AMD team. Upload validation behavior verified.' },
+      { category: 'People', possible: 'Customer did not use the provided template', findings: 'Customer did not have access to the application template and created their own, not knowing about the case requirement.', evidence: 'Customer confirmed they were unaware of the uppercase convention.' }
+    ],
+    actions: [
+      { action: 'Make Cloud column validation case-insensitive (normalise input to uppercase before comparison)', owner: 'Engineering', due: 'Upcoming sprint', dueDate: 'Dec 2024', status: 'progress' },
+      { action: 'Include exceptional/edge cases in test coverage for upload validation', owner: 'QA Team', due: 'Upcoming sprint', dueDate: 'Dec 2024', status: 'open' },
+      { action: 'Improve error message to explicitly state the uppercase requirement', owner: 'Engineering', due: 'Upcoming sprint', dueDate: 'Dec 2024', status: 'open' }
+    ],
+    lessons: [
+      'Systems that accept user-provided data should normalise input rather than reject it for case mismatches.',
+      'Error messages must be specific enough for users to self-diagnose — "update the cloud provider accordingly" was not actionable.',
+      'The application template must be easily discoverable so customers do not create their own.'
+    ]
+  },
+
+  'cca-apache': {
+    id: 'RCA-CCA-003',
+    sidebarTitle: 'Security Vulnerability',
+    title: 'Security Vulnerabilities — Old Apache2 on cca-stage.amd.com',
+    service: 'CCA',
+    date: 'Nov 13–21, 2024',
+    severity: 'P1',
+    status: 'Resolved',
+    component: 'Infrastructure / DevOps',
+    ticket: 'internal',
+    fixBy: 'DevOps Team',
+    summary: 'An outdated version of Apache2 was installed on the CCA staging server (cca-stage.amd.com / 52.9.81.236) without vulnerability checks. The server was used temporarily by the DevOps team to host the UI and API for Selenium automation testing. InfoSec flagged the vulnerabilities, and Apache2 was subsequently removed from the AWS instance.',
+    impact: [
+      'Security vulnerabilities exposed on cca-stage.amd.com (IP: 52.9.81.236).',
+      'Reported by InfoSec team after external scan.',
+      'Staging environment temporarily at risk until Apache2 was removed.'
+    ],
+    timeline: [
+      { time: 'Nov 13, 13:31 UTC', key: true, text: 'DevOps team installs Apache2 (old version) on cca-stage AWS instance for Selenium automation testing — no vulnerability check performed.' },
+      { time: 'Nov 19, 11:57 UTC', key: false, text: 'Vulnerabilities flagged and escalated to InfoSec team.' },
+      { time: 'Nov 21', key: false, text: 'Investigation confirms: old Apache2 installed without vulnerability checks. Apache2 removed from AWS instance.' },
+      { time: 'Nov 21', key: true, text: 'Status: Resolved. Apache2 server no longer present on the instance.' }
+    ],
+    rca: [
+      { category: 'Technology', possible: 'Old version of Apache2', findings: 'An outdated Apache2 version with known vulnerabilities was installed on the staging AWS instance.', evidence: 'Reported by InfoSec team via security scan.' },
+      { category: 'People', possible: 'Dev team / DevOps', findings: 'DevOps team did not perform vulnerability checks before installing Apache2 on the server.', evidence: 'Confirmed post-incident — no vulnerability check process was followed.' }
+    ],
+    actions: [
+      { action: 'Mandate vulnerability checks for any software installed on AWS instances before use', owner: 'DevOps Lead', due: 'Immediate', dueDate: 'Nov 2024', status: 'done' },
+      { action: 'Temporary testing infrastructure must follow the same security review process as production', owner: 'DevOps + InfoSec', due: 'Next sprint', dueDate: 'Dec 2024', status: 'progress' },
+      { action: 'Add automated vulnerability scanning to CI/CD for all server software installations', owner: 'DevOps', due: 'Next quarter', dueDate: 'Mar 2025', status: 'open' }
+    ],
+    lessons: [
+      'Temporary testing servers are not exempt from security standards — they run on the same infrastructure and carry the same risk.',
+      'Software installations must go through a vulnerability check process regardless of intended use duration.',
+      'InfoSec scanning detected this, not internal process — proactive scanning and gating are needed.'
+    ]
+  },
+
+  'cca-traversal': {
+    id: 'RCA-CCA-004',
+    sidebarTitle: 'Directory Traversal Vulnerability',
+    title: 'Directory Traversal Vulnerability Investigation',
+    service: 'CCA',
+    date: 'Nov 2024',
+    severity: 'P2',
+    status: 'Under Investigation',
+    component: 'CCA / EIA — Security',
+    ticket: 'internal',
+    fixBy: 'DevOps Team',
+    summary: 'A potential Directory Traversal vulnerability was reported on cca-stage.amd.com. The DevOps team investigated both CCA and EIA, recording sessions during the investigation. The vulnerability could not be reproduced — no password files were observed being downloaded. The issue requires further collaboration with the reporting team to reproduce.',
+    impact: [
+      'Potential exposure of server file system if vulnerability were exploitable.',
+      'Not reproduced — no confirmed impact.'
+    ],
+    timeline: [
+      { time: 'Reported', key: true, text: 'Directory Traversal vulnerability reported on cca-stage.amd.com.' },
+      { time: 'Investigation', key: false, text: 'DevOps team checks both CCA and EIA. Session recorded. No evidence of password file download or directory traversal.' },
+      { time: 'Conclusion', key: true, text: 'Could not reproduce. Team needs to connect with reporter to reproduce the issue.' }
+    ],
+    rca: [
+      { category: 'Technology', possible: 'Directory Traversal Vulnerability', findings: 'Checked both CCA and EIA — vulnerability not reproduced. No password files downloaded during session recording.', evidence: 'Session recording reviewed by DevOps team.' },
+      { category: 'People', possible: 'DevOps team', findings: 'DevOps team investigated but could not reproduce the reported vulnerability.', evidence: 'Requires further coordination with the team that reported the issue.' }
+    ],
+    actions: [
+      { action: 'Schedule session with reporting team to reproduce the Directory Traversal scenario', owner: 'DevOps Lead', due: 'TBD', dueDate: '', status: 'open' },
+      { action: 'Conduct formal penetration test on CCA and EIA for path traversal vulnerabilities', owner: 'InfoSec', due: 'TBD', dueDate: '', status: 'open' }
+    ],
+    lessons: [
+      'When a vulnerability cannot be reproduced, the reporting party must be involved in the reproduction attempt — closing the loop is essential.',
+      'Proactive pen testing would identify this class of vulnerability before external reports.'
+    ]
+  },
+
+  'epdw-disk': {
+    id: 'RCA-EPDW-001',
+    sidebarTitle: 'Disk Full Issue',
+    title: 'Disk Full — 116 EPDW Runs Failed (Results Server)',
+    service: 'EPDW',
+    date: 'Jul 16, 2025',
+    severity: 'P1',
+    status: 'Resolved',
+    component: 'EPDW Results Server (pdue-ceme-rs-use1-01.amd.com)',
+    ticket: 'EESS-160',
+    fixBy: 'Ops Team — Navya Reddy, Maurice Madril',
+    summary: 'On July 16, 2025, the 6 TB disk on the EPDW results server reached 100% utilisation, causing all EPDW automation runs to fail. The issue went undetected for approximately 12 hours across two shifts. 116 runs were impacted and marked as failed due to missing artifacts. The disk was manually cleared and the automation pipeline resumed at 11:15 PM IST.',
+    impact: [
+      '6 TB disk reached 100% utilisation.',
+      '116 EPDW automation runs failed — marked as failed due to missing artifacts.',
+      'Issue undetected for 12+ hours across two shifts.',
+      'Potential delays in downstream processing and reporting.'
+    ],
+    timeline: [
+      { time: '09:00–13:00 IST', key: false, text: 'Disk usage estimated to have crossed critical thresholds (backtracked from post-incident analysis).' },
+      { time: '17:00 IST', key: true, text: 'Issue first reported by Adarsh.' },
+      { time: '20:00 IST', key: false, text: 'Follow-up email sent by Malaya regarding disk full issue.' },
+      { time: '23:15 IST', key: true, text: 'Disk space manually cleared. Automation pipeline resumed.' }
+    ],
+    rca: [
+      { category: 'Technology', possible: 'No disk monitoring / alerting', findings: 'Disk usage on pdue-ceme-rs-use1-01.amd.com exceeded 90% without triggering any alert. No Grafana alert was configured for this instance.', evidence: 'Post-incident review confirmed no alert fired during the disk fill event.' },
+      { category: 'Process', possible: 'EPDW checklist not followed accurately', findings: 'Ops team members on both shifts did not monitor the affected server per the EPDW checklist. New instances added during cloud migration were not incorporated into the checklist.', evidence: 'Post-incident team discussion confirmed checklist adherence gap.' },
+      { category: 'People', possible: 'Communication gap post cloud migration', findings: 'Some team members were unaware that the new EPDW results server instance required monitoring — knowledge was not shared across the full team during cloud migration.', evidence: 'Five-Why analysis revealed communication gap as contributing factor.' }
+    ],
+    actions: [
+      { action: 'Configure Grafana disk usage alerts for EPDW results server (trigger at >85% and >95%)', owner: 'DevOps / Navya Reddy', due: 'Immediate', dueDate: 'Jul 2025', status: 'done' },
+      { action: 'Update EPDW monitoring checklist to include all new instances added during cloud migration', owner: 'Ops Team Lead', due: 'Completed', dueDate: 'Jul 2025', status: 'done' },
+      { action: 'Schedule regular team checklist review sessions to ensure all members are aligned', owner: 'Navya Reddy', due: 'Recurring', dueDate: '', status: 'progress' },
+      { action: 'Identify and clean up obsolete large files on results server; implement retention policy', owner: 'DevOps', due: 'Next sprint', dueDate: 'Aug 2025', status: 'progress' }
+    ],
+    lessons: [
+      'Monitoring must be comprehensive and driven by the checklist — not by muscle memory or tribal knowledge.',
+      'When infrastructure is migrated to the cloud, all new instances must be explicitly added to monitoring before the migration is considered complete.',
+      'A 12-hour detection gap is unacceptable for a critical pipeline server — Grafana alerting is now mandatory.',
+      'Communication gaps during migrations cause blind spots. Knowledge must be shared formally, not assumed.'
+    ]
+  },
+
+  'wp-login': {
+    id: 'RCA-WP-001',
+    sidebarTitle: 'Login Page Issue',
+    title: 'Workload Profiler Login Page Non-functional — 27-Day Outage',
+    service: 'WP',
+    date: 'Apr 11 – May 8, 2025',
+    severity: 'P3',
+    status: 'Resolved',
+    component: 'Workload Profiler — Network / DNS',
+    ticket: 'EESS-96',
+    fixBy: 'DhanaSekar RajVignesh (WP Owner), Ops Team',
+    summary: 'The Workload Profiler login page was non-functional from April 11 to May 8, 2025 — a 27-day outage. A lab network outage caused the IP address to change, taking the service down. The issue was not properly addressed: a ticket was closed as resolved without verification, and the service remained down. It was only rediscovered during Ops team drills. The fix involved transitioning from IP to DNS to prevent recurrence.',
+    impact: [
+      'Workload Profiler login page completely inaccessible for 27 days.',
+      'All ports closed following the IP address change.',
+      'Ticket (EESS-96) was incorrectly closed as resolved — true resolution delayed.',
+      'Issue only rediscovered during Ops team drill activities.'
+    ],
+    timeline: [
+      { time: 'Apr 11, 2025', key: true, text: 'Lab network outage occurs. IP address of Workload Profiler changes. Login page goes down, all ports closed.' },
+      { time: 'Apr 11, 2025', key: false, text: 'Ticket EESS-96 raised (P4). L2 team closes ticket with comment stating issue resolved — without verification.' },
+      { time: 'Apr 11 – May 7', key: false, text: 'Service remains down. No follow-up from L2 team. ServiceNow response delayed 8 days.' },
+      { time: 'May 2025', key: false, text: 'Ops team drill discovers login page still non-functional — ticket was incorrectly closed.' },
+      { time: 'May 8, 2025', key: true, text: 'Issue resolved. Transition from IP to DNS implemented to prevent recurrence.' }
+    ],
+    rca: [
+      { category: 'Technology', possible: 'IP-based service configuration', findings: 'Service was configured with a static IP. When the lab network outage changed the IP, the service went down with no automatic recovery.', evidence: 'Confirmed during investigation — DNS transition now in place.' },
+      { category: 'Process', possible: 'P4 ticket priority too low', findings: 'Ticket was categorised as P4, leading to slow response and resolution. No urgency was applied despite the service being completely down.', evidence: 'ServiceNow response took 8 days.' },
+      { category: 'Process', possible: 'Ticket closed without verification', findings: 'L2 team closed the ticket as resolved without confirming with the Ops team that the service was actually working.', evidence: 'Ops team confirmed during drill that service was still down after ticket was closed.' },
+      { category: 'People', possible: 'Lack of L2 follow-up and communication', findings: 'L2 team did not document actions taken or follow up after closing the ticket. No communication to Ops team.', evidence: 'Five-Why analysis confirmed communication gap between L2 and Ops.' }
+    ],
+    actions: [
+      { action: 'Transition Workload Profiler from IP-based to DNS-based configuration', owner: 'DhanaSekar RajVignesh', due: 'Completed', dueDate: 'May 2025', status: 'done' },
+      { action: 'Review and revise ticket categorisation process — service-down issues cannot be P4', owner: 'L2 Team', due: 'Immediate', dueDate: 'May 2025', status: 'progress' },
+      { action: 'Mandate L2 team responds to every Jira ticket within 30 minutes', owner: 'L2 Lead', due: 'Immediate', dueDate: 'May 2025', status: 'progress' },
+      { action: 'Establish verification protocol before closing tickets — Ops team must confirm resolution', owner: 'Ops + L2 Team', due: 'Next sprint', dueDate: 'Jun 2025', status: 'progress' },
+      { action: 'Ensure clear documentation of all actions taken by L2 team in ticket comments', owner: 'L2 Team', due: 'Immediate', dueDate: 'May 2025', status: 'open' }
+    ],
+    lessons: [
+      'A service that is completely down must never be classified P4 — ticket prioritisation must reflect actual user impact.',
+      'Closing a ticket without verification from the team that reported it is a process failure, not just an oversight.',
+      '27 days is an unacceptable outage duration for a missed IP change — DNS eliminates this class of failure entirely.',
+      'If Ops team drills are the only way to catch a 27-day outage, monitoring coverage is fundamentally insufficient.'
+    ]
+  }
+
+};
+
+// ─── Sidebar Groups ────────────────────────────────────────────────────────────
+const groups = [
+  { label: 'CCA', ids: ['cca-ssl', 'cca-upload', 'cca-apache', 'cca-traversal'] },
+  { label: 'EIA', ids: ['eia-popup'] },
+  { label: 'EPDW', ids: ['epdw-disk'] },
+  { label: 'WP', ids: ['wp-login'] },
+  { label: 'Common Services', ids: ['cs-invalid-token'] }
+];
+
+// ─── State ─────────────────────────────────────────────────────────────────────
+let activeId = null;
+const groupOpen = {};
+groups.forEach(g => groupOpen[g.label] = false);
+
+// ─── Render Sidebar ────────────────────────────────────────────────────────────
+function renderSidebar(filter = '') {
+  const fileList = document.getElementById('fileList');
+  fileList.innerHTML = '';
+
+  let totalVisible = 0;
+
+  groups.forEach(group => {
+    const matchingIds = group.ids.filter(id => {
+      const r = rcaData[id];
+      if (filterSeverity && r.severity !== filterSeverity) return false;
+      if (filterStatus   && r.status   !== filterStatus)   return false;
+      if (!filter) return true;
+      const q = filter.toLowerCase();
+      return r.title.toLowerCase().includes(q) ||
+             r.service.toLowerCase().includes(q) ||
+             r.date.toLowerCase().includes(q) ||
+             r.status.toLowerCase().includes(q);
+    });
+
+    if (matchingIds.length === 0) return;
+    totalVisible += matchingIds.length;
+
+    const groupEl = document.createElement('div');
+
+    // Group header
+    const header = document.createElement('div');
+    header.className = 'group-header';
+    header.innerHTML = `
+      <span class="group-label">${group.label}</span>
+      <span class="group-meta">
+        <span class="group-count">${matchingIds.length}</span>
+        <span class="group-chevron ${groupOpen[group.label] ? 'open' : ''}">&#9656;</span>
+      </span>`;
+    header.addEventListener('click', () => {
+      groupOpen[group.label] = !groupOpen[group.label];
+      const chevron = header.querySelector('.group-chevron');
+      chevron.classList.toggle('open', groupOpen[group.label]);
+      const itemsEl = groupEl.querySelector('.group-items');
+      itemsEl.classList.toggle('collapsed', !groupOpen[group.label]);
+    });
+
+    // Group items
+    const itemsEl = document.createElement('div');
+    itemsEl.className = 'group-items';
+    if (!groupOpen[group.label]) itemsEl.classList.add('collapsed');
+
+    itemsEl.style.maxHeight = (matchingIds.length * 90 + 20) + 'px';
+
+    matchingIds.forEach(id => {
+      const r = rcaData[id];
+      const item = document.createElement('div');
+      item.className = 'file-item' + (id === activeId ? ' active' : '');
+      item.dataset.id = id;
+      item.innerHTML = `
+        <span class="file-name">${r.sidebarTitle || r.title}</span>
+        <div class="file-meta">
+          <span class="file-date">${r.date}</span>
+          <span class="severity sev-${r.severity.toLowerCase()}">${r.severity}</span>
+        </div>`;
+      item.addEventListener('click', () => selectRCA(id));
+      itemsEl.appendChild(item);
+    });
+
+    groupEl.appendChild(header);
+    groupEl.appendChild(itemsEl);
+    fileList.appendChild(groupEl);
+  });
+
+  document.getElementById('totalBadge').textContent = filter ? totalVisible : Object.keys(rcaData).length;
+}
+
+// ─── Select RCA ────────────────────────────────────────────────────────────────
+function selectRCA(id) {
+  activeId = id;
+  history.replaceState(null, '', '#' + id);
+  groups.forEach(g => { if (g.ids.includes(id)) groupOpen[g.label] = true; });
+  document.getElementById('actionItemsNavBtn')?.classList.remove('active');
+  renderSidebar(document.getElementById('searchInput').value);
+  renderMain(id);
+}
+
+// ─── Render Main Panel ─────────────────────────────────────────────────────────
+function renderMain(id) {
+  const r = rcaData[id];
+  const panel = document.getElementById('mainPanel');
+
+  const sevClass = 'sev-' + r.severity.toLowerCase();
+  const statusColor = r.status === 'Resolved' ? 'var(--teal)' : r.status === 'Under Investigation' ? '#feca57' : '#ff9f43';
+
+  // Timeline HTML
+  const timelineHTML = r.timeline.map(t => `
+    <div class="timeline-item ${t.key ? 'key' : ''}">
+      <span class="tl-time">${t.time}</span>
+      <div class="tl-dot-col"><div class="tl-dot"></div><div class="tl-line"></div></div>
+      <span class="tl-text">${t.text}</span>
+    </div>`).join('');
+
+  // RCA table HTML
+  const rcaTableHTML = r.rca.map(row => `
+    <tr>
+      <td>${row.category}</td>
+      <td>${row.possible}</td>
+      <td>${row.findings}</td>
+      <td>${row.evidence}</td>
+    </tr>`).join('');
+
+  // Impact HTML
+  const impactHTML = r.impact.map(i => `<li>${i}</li>`).join('');
+
+  // Actions HTML
+  const actionsHTML = r.actions.map(a => {
+    const dueCell = a.dueDate
+      ? `<div style="display:flex;flex-direction:column;gap:2px;"><span>${a.due}</span><span style="font-size:10px;color:var(--text-muted);">${a.dueDate}</span></div>`
+      : a.due;
+    return `
+    <tr>
+      <td>${a.action}</td>
+      <td>${a.owner}</td>
+      <td>${dueCell}</td>
+      <td><span class="status-pill status-${a.status}">${a.status === 'done' ? 'Done' : a.status === 'progress' ? 'In Progress' : 'Open'}</span></td>
+    </tr>`;
+  }).join('');
+
+  // Lessons HTML
+  const lessonsHTML = r.lessons.map(l => `<li>${l}</li>`).join('');
+
+  panel.innerHTML = `
+    <div class="content-toolbar">
+      <h1>${r.id} &nbsp; ${r.service}</h1>
+      <span class="severity ${sevClass}" style="font-size:12px;padding:3px 10px;">${r.severity}</span>
+      <span class="toolbar-tag">${r.service}</span>
+      <span class="toolbar-tag">${r.status}</span>
+      <div class="toolbar-actions">
+        <div class="export-wrap">
+          <button class="btn btn-primary" onclick="toggleExportMenu(event)">&#8681; Export &#9662;</button>
+          <div class="export-menu" id="exportMenu">
+            <button class="export-item" onclick="exportPDF()"><span class="export-icon">&#128196;</span> Save as PDF</button>
+            <button class="export-item" onclick="exportCSV()"><span class="export-icon">&#128202;</span> Download CSV</button>
+            <button class="export-item" onclick="exportJSON()"><span class="export-icon">&#128190;</span> Download JSON</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="doc-area">
+
+      <div class="rca-header">
+        <div class="incident-id">Incident &bull; ${r.id} <button class="copy-link-btn" onclick="copyLink('${id}')" title="Copy link to this RCA">&#128279;</button></div>
+        <h2>${r.title}</h2>
+        <div class="meta-grid">
+          <div class="meta-item">
+            <span class="meta-label">Date</span>
+            <span class="meta-value">${r.date}</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Severity</span>
+            <span class="meta-value"><span class="severity ${sevClass}">${r.severity}</span></span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Status</span>
+            <span class="meta-value" style="color:${statusColor}">${r.status}</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Service</span>
+            <span class="meta-value">${r.service}</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Component</span>
+            <span class="meta-value">${r.component}</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Fix By</span>
+            <span class="meta-value">${r.fixBy}</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Jira Ticket</span>
+            <span class="meta-value">${r.ticket === 'internal' ? '<span style="color:var(--text-muted);font-style:italic;">Internal (no EESS ticket)</span>' : r.ticket ? `<a href="https://ontrack.amd.com/browse/${r.ticket}" target="_blank" style="color:var(--teal);text-decoration:none;font-weight:600;">${r.ticket} &#8599;</a>` : '<span style="color:var(--text-muted)">—</span>'}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="rca-section">
+        <h3>Summary</h3>
+        <p>${r.summary}</p>
+      </div>
+
+      <div class="rca-section">
+        <h3>Impact</h3>
+        <ul>${impactHTML}</ul>
+      </div>
+
+      <div class="rca-section">
+        <h3>Timeline</h3>
+        <div class="timeline">${timelineHTML}</div>
+      </div>
+
+      <div class="rca-section">
+        <h3>Root Cause Analysis</h3>
+        <table class="rca-table">
+          <thead>
+            <tr>
+              <th>Category</th>
+              <th>Possible Cause</th>
+              <th>Findings</th>
+              <th>Evidence</th>
+            </tr>
+          </thead>
+          <tbody>${rcaTableHTML}</tbody>
+        </table>
+      </div>
+
+      <div class="rca-section">
+        <h3>Action Items</h3>
+        <table class="action-table">
+          <thead>
+            <tr><th>Action</th><th>Owner</th><th>Due</th><th>Status</th></tr>
+          </thead>
+          <tbody>${actionsHTML}</tbody>
+        </table>
+      </div>
+
+      <div class="rca-section">
+        <h3>Lessons Learned</h3>
+        <ul>${lessonsHTML}</ul>
+      </div>
+
+    </div>`;
+}
+
+// ─── Filters ───────────────────────────────────────────────────────────────────
+let filterSeverity = '';
+let filterStatus = '';
+
+function setFilter(type, value) {
+  if (type === 'severity') filterSeverity = value;
+  if (type === 'status')   filterStatus   = value;
+
+  // Update chip active states
+  document.querySelectorAll(`.filter-chip[onclick*="'${type}'"]`).forEach(btn => {
+    const btnVal = btn.getAttribute('onclick').match(/'([^']*)'$/)?.[1] ?? '';
+    btn.classList.toggle('fc-active', btnVal === value);
+  });
+
+  renderSidebar(document.getElementById('searchInput').value);
+}
+
+// ─── Search with autocomplete dropdown ─────────────────────────────────────────
+let searchFocusIndex = -1;
+
+function getSearchMatches(q) {
+  if (!q) return [];
+  const query = q.toLowerCase();
+  return Object.entries(rcaData).filter(([, r]) =>
+    r.title.toLowerCase().includes(query) ||
+    r.service.toLowerCase().includes(query) ||
+    r.date.toLowerCase().includes(query) ||
+    (r.sidebarTitle || '').toLowerCase().includes(query)
+  );
+}
+
+function renderSearchDropdown(q) {
+  const dropdown = document.getElementById('searchDropdown');
+  const matches = getSearchMatches(q);
+  searchFocusIndex = -1;
+
+  if (!q || matches.length === 0) {
+    dropdown.classList.remove('visible');
+    dropdown.innerHTML = '';
+    return;
+  }
+
+  dropdown.innerHTML = matches.map(([id, r], i) => `
+    <div class="search-result-item" data-id="${id}" tabindex="-1">
+      <span class="search-result-svc">${r.service}</span>
+      <span class="search-result-title">${r.sidebarTitle || r.title}</span>
+      <span class="search-result-date">${r.date}</span>
+    </div>`).join('');
+
+  dropdown.querySelectorAll('.search-result-item').forEach(item => {
+    item.addEventListener('mousedown', e => {
+      e.preventDefault();
+      const id = item.dataset.id;
+      document.getElementById('searchInput').value = '';
+      dropdown.classList.remove('visible');
+      renderSidebar('');
+      selectRCA(id);
+    });
+  });
+
+  dropdown.classList.add('visible');
+}
+
+document.getElementById('searchInput').addEventListener('input', e => {
+  renderSidebar(e.target.value);
+  renderSearchDropdown(e.target.value);
+});
+
+document.getElementById('searchInput').addEventListener('keydown', e => {
+  const dropdown = document.getElementById('searchDropdown');
+  const items = dropdown.querySelectorAll('.search-result-item');
+  if (!dropdown.classList.contains('visible') || items.length === 0) return;
+
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    searchFocusIndex = Math.min(searchFocusIndex + 1, items.length - 1);
+    items.forEach((el, i) => el.classList.toggle('focused', i === searchFocusIndex));
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    searchFocusIndex = Math.max(searchFocusIndex - 1, 0);
+    items.forEach((el, i) => el.classList.toggle('focused', i === searchFocusIndex));
+  } else if (e.key === 'Enter' && searchFocusIndex >= 0) {
+    e.preventDefault();
+    const id = items[searchFocusIndex].dataset.id;
+    document.getElementById('searchInput').value = '';
+    dropdown.classList.remove('visible');
+    renderSidebar('');
+    selectRCA(id);
+  } else if (e.key === 'Escape') {
+    dropdown.classList.remove('visible');
+  }
+});
+
+document.getElementById('searchInput').addEventListener('blur', () => {
+  setTimeout(() => document.getElementById('searchDropdown').classList.remove('visible'), 150);
+});
+
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+    e.preventDefault();
+    const si = document.getElementById('searchInput');
+    if (si) si.focus();
+  }
+});
+
+// ─── Export ─────────────────────────────────────────────────────────────────────
+function toggleExportMenu(e) {
+  e.stopPropagation();
+  const menu = document.getElementById('exportMenu');
+  menu.classList.toggle('visible');
+}
+
+document.addEventListener('click', () => {
+  const menu = document.getElementById('exportMenu');
+  if (menu) menu.classList.remove('visible');
+  closeAIDropdowns();
+});
+
+function exportPDF() {
+  document.getElementById('exportMenu').classList.remove('visible');
+  window.print();
+}
+
+function exportCSV() {
+  document.getElementById('exportMenu').classList.remove('visible');
+  if (!activeId) return;
+  const r = rcaData[activeId];
+  const rows = [
+    ['Field', 'Value'],
+    ['ID', r.id],
+    ['Title', r.title],
+    ['Service', r.service],
+    ['Date', r.date],
+    ['Severity', r.severity],
+    ['Status', r.status],
+    ['Component', r.component],
+    ['Ticket', r.ticket === 'internal' ? 'Internal (no EESS ticket)' : (r.ticket || '—')],
+    ['Fix By', r.fixBy],
+    ['Summary', r.summary],
+    ['Impact', r.impact.join(' | ')],
+    ['Lessons Learned', r.lessons.join(' | ')]
+  ];
+  const csv = rows.map(row => row.map(cell => `"${String(cell).replace(/"/g,'""')}"`).join(',')).join('\n');
+  triggerDownload(csv, `${r.id}.csv`, 'text/csv');
+}
+
+function exportJSON() {
+  document.getElementById('exportMenu').classList.remove('visible');
+  if (!activeId) return;
+  const r = rcaData[activeId];
+  triggerDownload(JSON.stringify(r, null, 2), `${r.id}.json`, 'application/json');
+}
+
+function triggerDownload(content, filename, mime) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([content], { type: mime }));
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ─── Landing Page Logic ────────────────────────────────────────────────────────
+let selectedRole = null;
+
+function selectRole(role) {
+  selectedRole = role;
+  document.getElementById('btnOps').classList.toggle('selected', role === 'ops');
+  document.getElementById('btnViewer').classList.toggle('selected', role === 'viewer');
+
+  document.getElementById('loginForm').style.display = role === 'ops' ? 'flex' : 'none';
+  document.getElementById('viewerAction').style.display = role === 'viewer' ? 'block' : 'none';
+  document.getElementById('loginError').style.display = 'none';
+}
+
+function resetRole() {
+  selectedRole = null;
+  document.getElementById('btnOps').classList.remove('selected');
+  document.getElementById('btnViewer').classList.remove('selected');
+  document.getElementById('loginForm').style.display = 'none';
+  document.getElementById('viewerAction').style.display = 'none';
+  document.getElementById('loginError').style.display = 'none';
+  document.getElementById('loginUser').value = '';
+  document.getElementById('loginPass').value = '';
+}
+
+function submitLogin() {
+  const user = document.getElementById('loginUser').value.trim();
+  const pass = document.getElementById('loginPass').value;
+  const err = document.getElementById('loginError');
+
+  // Accept any non-empty credentials for now
+  if (user.length > 0 && pass.length > 0) {
+    err.style.display = 'none';
+    enterPortal('ops');
+  } else {
+    err.style.display = 'block';
+  }
+}
+
+function enterPortal(role) {
+  document.getElementById('landingPage').style.display = 'none';
+  const wrap = document.getElementById('portalWrap');
+  wrap.style.display = 'flex';
+
+  const indicator = document.getElementById('roleIndicator');
+  if (role === 'ops') {
+    indicator.textContent = 'Ops Team';
+    indicator.style.color = 'var(--teal)';
+    indicator.style.borderColor = 'var(--teal)';
+    document.body.classList.remove('read-only');
+  } else {
+    indicator.textContent = 'Viewer';
+    indicator.style.color = 'var(--text-muted)';
+    document.body.classList.add('read-only');
+  }
+
+  renderSidebar();
+  // set open action item count badge
+  const openCount = Object.values(rcaData).flatMap(r => r.actions).filter(a => a.status === 'open').length;
+  const badge = document.getElementById('openActionCount');
+  if (badge) badge.textContent = openCount;
+
+  const hash = window.location.hash.slice(1);
+  if (hash && rcaData[hash]) selectRCA(hash);
+}
+
+function signOut() {
+  document.getElementById('portalWrap').style.display = 'none';
+  document.getElementById('landingPage').style.display = 'flex';
+  resetRole();
+  activeId = null;
+}
+
+// Allow Enter key on login form
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && selectedRole === 'ops' && document.getElementById('loginForm').style.display === 'flex') {
+    submitLogin();
+  }
+});
+
+// ─── Action Items Tracker ──────────────────────────────────────────────────────
+let aiStatusFilter = '';
+let aiSortBy = '';
+let aiSortDir = 1; // 1 = asc, -1 = desc
+
+function showActionItems() {
+  activeId = null;
+  renderSidebar(document.getElementById('searchInput').value);
+  document.getElementById('actionItemsNavBtn').classList.add('active');
+  renderActionItemsPanel('');
+}
+
+function toggleAIDropdown(id, e) {
+  e.stopPropagation();
+  const menu = document.getElementById(id);
+  const others = ['aiFilterMenu','aiSortMenu'].filter(x => x !== id);
+  others.forEach(x => { const m = document.getElementById(x); if (m) m.classList.remove('visible'); });
+  if (menu) menu.classList.toggle('visible');
+}
+
+function closeAIDropdowns() {
+  ['aiFilterMenu','aiSortMenu','pendingMenu'].forEach(id => {
+    const m = document.getElementById(id);
+    if (m) m.classList.remove('visible');
+  });
+}
+
+function togglePendingMenu(e) {
+  e.stopPropagation();
+  const menu = document.getElementById('pendingMenu');
+  const others = ['aiFilterMenu','aiSortMenu','exportMenu'];
+  others.forEach(id => { const m = document.getElementById(id); if (m) m.classList.remove('visible'); });
+  if (menu) menu.classList.toggle('visible');
+}
+
+function setAISort(field) {
+  if (aiSortBy === field) { aiSortBy = ''; aiSortDir = 1; }
+  else { aiSortBy = field; aiSortDir = 1; }
+  renderActionItemsPanel(aiStatusFilter);
+}
+
+function renderActionItemsPanel(statusFilter) {
+  aiStatusFilter = statusFilter;
+  const panel = document.getElementById('mainPanel');
+
+  const allItems = [];
+  Object.entries(rcaData).forEach(([id, r]) => {
+    r.actions.forEach((a, idx) => {
+      allItems.push({ ...a, rcaId: id, rcaTitle: r.sidebarTitle || r.title, rcaService: r.service, _actionIndex: idx });
+    });
+  });
+
+  let filtered = statusFilter ? allItems.filter(a => a.status === statusFilter) : allItems;
+
+  // Sort
+  const statusOrder = { open: 0, progress: 1, done: 2 };
+  if (aiSortBy) {
+    filtered = [...filtered].sort((a, b) => {
+      let va, vb;
+      if (aiSortBy === 'status')  { va = statusOrder[a.status] ?? 9; vb = statusOrder[b.status] ?? 9; }
+      else if (aiSortBy === 'due')    { va = a.due.toLowerCase();    vb = b.due.toLowerCase(); }
+      else if (aiSortBy === 'owner')  { va = a.owner.toLowerCase();  vb = b.owner.toLowerCase(); }
+      else if (aiSortBy === 'service'){ va = a.rcaService.toLowerCase(); vb = b.rcaService.toLowerCase(); }
+      if (va < vb) return -1 * aiSortDir;
+      if (va > vb) return  1 * aiSortDir;
+      return 0;
+    });
+  }
+
+  const filterLabel = aiStatusFilter === '' ? 'Filter' : aiStatusFilter === 'open' ? 'Filter: Open' : aiStatusFilter === 'progress' ? 'Filter: In Progress' : 'Filter: Done';
+  const sortLabel   = aiSortBy ? `Sort: ${aiSortBy.charAt(0).toUpperCase()+aiSortBy.slice(1)} ${aiSortDir===1?'↑':'↓'}` : 'Sort';
+
+  const filterOpts = [
+    { label: 'All',         value: '' },
+    { label: 'Open',        value: 'open' },
+    { label: 'In Progress', value: 'progress' },
+    { label: 'Done',        value: 'done' }
+  ].map(o => `<button class="ai-dropdown-option ${aiStatusFilter===o.value?'selected':''}" onclick="renderActionItemsPanel('${o.value}');closeAIDropdowns()">${o.label}${aiStatusFilter===o.value?'<span class="opt-indicator">✓</span>':''}</button>`).join('');
+
+  const sortOpts = [
+    { label: 'Status',  value: 'status' },
+    { label: 'Due',     value: 'due' },
+    { label: 'Owner',   value: 'owner' },
+    { label: 'Service', value: 'service' }
+  ].map(o => `<button class="ai-dropdown-option ${aiSortBy===o.value?'selected':''}" onclick="setAISort('${o.value}');closeAIDropdowns()">${o.label}${aiSortBy===o.value?`<span class="opt-indicator">${aiSortDir===1?'↑':'↓'}</span>`:''}</button>`).join('');
+
+  const chips = `
+    <div class="ai-dropdown-wrap">
+      <button class="ai-dropdown-btn ${aiStatusFilter?'active':''}" onclick="toggleAIDropdown('aiFilterMenu',event)">${filterLabel} <span class="ai-btn-arrow">▾</span></button>
+      <div class="ai-dropdown-menu" id="aiFilterMenu">${filterOpts}</div>
+    </div>
+    <div class="ai-dropdown-wrap">
+      <button class="ai-dropdown-btn ${aiSortBy?'active':''}" onclick="toggleAIDropdown('aiSortMenu',event)">${sortLabel} <span class="ai-btn-arrow">▾</span></button>
+      <div class="ai-dropdown-menu" id="aiSortMenu">${sortOpts}</div>
+    </div>`;
+
+  const isOps = !document.body.classList.contains('read-only');
+  const rows = filtered.length === 0
+    ? `<tr><td colspan="5" class="ai-empty">No action items match this filter.</td></tr>`
+    : filtered.map((a, i) => {
+        const statusLabel = a.status === 'done' ? 'Done' : a.status === 'progress' ? 'In Progress' : 'Open';
+        const key = approvalKey(a.rcaId, a._actionIndex);
+        const hasPending = !!pendingApprovals[key];
+        const statusCell = isOps
+          ? `<button class="status-pill-btn status-${a.status}" onclick="openStatusChangeModal('${a.rcaId}',${a._actionIndex},event)" title="${hasPending ? 'Pending Navya approval — click to undo' : 'Click to change status'}" style="${hasPending ? 'outline:2px solid #54a0ff;outline-offset:2px;' : ''}">${statusLabel}${hasPending ? ' ⏳' : ' ✎'}</button>`
+          : `<span class="status-pill status-${a.status}">${statusLabel}</span>`;
+        const dueCell = a.dueDate
+          ? `<div style="display:flex;flex-direction:column;gap:2px;"><span>${a.due}</span><span style="font-size:10px;color:var(--text-muted);">${a.dueDate}</span></div>`
+          : a.due;
+        return `
+        <tr>
+          <td>${a.action}</td>
+          <td>${a.owner}</td>
+          <td>${dueCell}</td>
+          <td>${statusCell}</td>
+          <td><span class="ai-rca-link" onclick="selectRCA('${a.rcaId}')">${a.rcaService} — ${a.rcaTitle} ↗</span></td>
+        </tr>`;
+      }).join('');
+
+  const openCount = allItems.filter(a => a.status === 'open').length;
+  const doneCount = allItems.filter(a => a.status === 'done').length;
+
+  const pendingCount = Object.keys(pendingApprovals).length;
+
+  const pendingRows = Object.entries(pendingApprovals).map(([key, p]) => {
+    const [rcaId, actionIndex] = key.split('__');
+    const action = rcaData[rcaId]?.actions[parseInt(actionIndex)];
+    if (!action) return '';
+    return `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);">
+        <div style="display:flex;flex-direction:column;gap:3px;flex:1;min-width:0;">
+          <span style="font-size:12px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${action.action}</span>
+          <span style="font-size:11px;color:var(--text-muted);">${STATUS_LABELS[action.status]} → <strong style="color:#54a0ff;">${STATUS_LABELS[p.newStatus]}</strong></span>
+        </div>
+        <button class="btn" style="font-size:11px;padding:3px 10px;border-color:#ff6b6b;color:#ff6b6b;flex-shrink:0;" onclick="undoApprovalRequest('${rcaId}',${actionIndex});togglePendingMenu(event)">Undo</button>
+      </div>`;
+  }).join('');
+
+  const pendingMenuContent = pendingCount === 0
+    ? `<div style="padding:16px;font-size:12px;color:var(--text-muted);text-align:center;">No pending requests.</div>`
+    : `
+      <div style="padding:10px 16px 0;">${pendingRows}</div>
+      <div style="padding:12px 16px;">
+        <button class="btn" style="width:100%;border-color:#ff6b6b;color:#ff6b6b;font-size:12px;" onclick="undoAllApprovals();togglePendingMenu(event)">&#10007; Undo All (${pendingCount})</button>
+      </div>`;
+
+  panel.innerHTML = `
+    <div class="content-toolbar">
+      <h1>Action Items</h1>
+      <div class="toolbar-actions">
+        <div class="ai-dropdown-wrap">
+          <button class="btn ${pendingCount > 0 ? 'pending-req-active' : ''}" onclick="togglePendingMenu(event)" style="${pendingCount > 0 ? 'border-color:#54a0ff;color:#54a0ff;' : ''}">
+            ⏳ Pending Requests${pendingCount > 0 ? ` <span style="background:#54a0ff;color:#0d1117;border-radius:8px;padding:1px 7px;font-size:10px;font-weight:700;margin-left:4px;">${pendingCount}</span>` : ''}
+          </button>
+          <div class="ai-dropdown-menu" id="pendingMenu" style="min-width:340px;right:0;left:auto;">${pendingMenuContent}</div>
+        </div>
+        <div class="export-wrap">
+          <button class="btn btn-primary" onclick="toggleExportMenu(event)">&#8681; Export &#9662;</button>
+          <div class="export-menu" id="exportMenu">
+            <button class="export-item" onclick="exportAIPDF()"><span class="export-icon">&#128196;</span> Save as PDF</button>
+            <button class="export-item" onclick="exportAICSV()"><span class="export-icon">&#128202;</span> Download CSV</button>
+            <button class="export-item" onclick="exportAIJSON()"><span class="export-icon">&#128190;</span> Download JSON</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="doc-area ai-panel">
+      <div class="ai-filters" style="margin-bottom:20px;">${chips}</div>
+      <table class="ai-table">
+        <thead><tr><th>Action</th><th>Owner</th><th>Due</th><th>Status</th><th>RCA</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+// ─── Action Items Export ────────────────────────────────────────────────────────
+function getAllActionItems() {
+  const items = [];
+  Object.entries(rcaData).forEach(([id, r]) => {
+    r.actions.forEach(a => items.push({ ...a, rcaId: id, rcaService: r.service, rcaTitle: r.sidebarTitle || r.title }));
+  });
+  return aiStatusFilter ? items.filter(a => a.status === aiStatusFilter) : items;
+}
+
+function exportAIPDF() {
+  document.getElementById('exportMenu').classList.remove('visible');
+  window.print();
+}
+
+function exportAICSV() {
+  document.getElementById('exportMenu').classList.remove('visible');
+  const items = getAllActionItems();
+  const rows = [
+    ['Action', 'Owner', 'Due', 'Status', 'Service', 'RCA'],
+    ...items.map(a => [
+      a.action, a.owner, a.due,
+      a.status === 'done' ? 'Done' : a.status === 'progress' ? 'In Progress' : 'Open',
+      a.rcaService, a.rcaTitle
+    ])
+  ];
+  const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
+  triggerDownload(csv, 'action-items.csv', 'text/csv');
+}
+
+function exportAIJSON() {
+  document.getElementById('exportMenu').classList.remove('visible');
+  const items = getAllActionItems();
+  triggerDownload(JSON.stringify(items, null, 2), 'action-items.json', 'application/json');
+}
+
+// ─── Copy Link ─────────────────────────────────────────────────────────────────
+function copyLink(id) {
+  const url = window.location.href.split('#')[0] + '#' + id;
+  navigator.clipboard.writeText(url).then(() => {
+    const toast = document.getElementById('copyToast');
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 2000);
+  });
+}
+
+// ─── Status Change with Navya Approval ─────────────────────────────────────────
+let pendingStatusChange = null;
+const pendingApprovals = {}; // key: "rcaId-actionIndex" → { newStatus, timeoutId }
+const STATUS_LABELS = { open: 'Open', progress: 'In Progress', done: 'Done' };
+const STATUS_PILL_CLASS = { open: 'status-open', progress: 'status-progress', done: 'status-done' };
+
+function approvalKey(rcaId, actionIndex) { return `${rcaId}__${actionIndex}`; }
+
+function openStatusChangeModal(rcaId, actionIndex, e) {
+  e.stopPropagation();
+  const action = rcaData[rcaId].actions[actionIndex];
+  const currentStatus = action.status;
+  const key = approvalKey(rcaId, actionIndex);
+  const existing = pendingApprovals[key];
+
+  document.getElementById('approvalAction').textContent = action.action;
+  document.getElementById('approvalFrom').textContent   = STATUS_LABELS[currentStatus];
+
+  const statusBox = document.getElementById('approvalStatusBox');
+  const buttons   = document.getElementById('approvalButtons');
+  const picker    = document.getElementById('approvalStatusPicker');
+
+  statusBox.style.display = 'none';
+  statusBox.innerHTML = '';
+
+  if (existing) {
+    // Already have a pending request — show undo view
+    picker.innerHTML = '';
+    statusBox.style.display = 'block';
+    statusBox.innerHTML = `<div class="approval-pending"><div class="spinner"></div>Approval request already sent to Navya Reddy — changing to <strong>${STATUS_LABELS[existing.newStatus]}</strong>. Awaiting response…</div>`;
+    buttons.style.display = 'flex';
+    buttons.innerHTML = `
+      <button class="btn" onclick="closeApprovalModal()">Close</button>
+      <button class="btn" style="border-color:#ff6b6b;color:#ff6b6b;" onclick="undoApprovalRequest('${rcaId}',${actionIndex})">Undo — Cancel Request</button>`;
+    pendingStatusChange = { rcaId, actionIndex, newStatus: existing.newStatus };
+  } else {
+    // Fresh request — show picker
+    const cycleNext = { open: 'progress', progress: 'done', done: 'open' };
+    pendingStatusChange = { rcaId, actionIndex, newStatus: cycleNext[currentStatus] };
+    picker.innerHTML = ['open','progress','done'].map(s => `
+      <button
+        class="status-pill-btn ${STATUS_PILL_CLASS[s]}"
+        style="opacity:${s === currentStatus ? '0.35' : '1'};outline:${pendingStatusChange.newStatus === s ? '2px solid var(--teal)' : 'none'};outline-offset:2px;"
+        onclick="selectNewStatus('${s}')"
+        ${s === currentStatus ? 'disabled' : ''}
+      >${STATUS_LABELS[s]}</button>`).join('');
+    buttons.style.display = 'flex';
+    buttons.innerHTML = `
+      <button class="btn" onclick="closeApprovalModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="sendApprovalRequest()">Send for Approval</button>`;
+  }
+
+  document.getElementById('approvalOverlay').classList.add('visible');
+}
+
+function selectNewStatus(s) {
+  pendingStatusChange.newStatus = s;
+  const picker = document.getElementById('approvalStatusPicker');
+  picker.querySelectorAll('button').forEach(btn => {
+    const isSelected = btn.textContent.trim() === STATUS_LABELS[s];
+    btn.style.outline = isSelected ? '2px solid var(--teal)' : 'none';
+  });
+}
+
+function closeApprovalModal() {
+  document.getElementById('approvalOverlay').classList.remove('visible');
+  pendingStatusChange = null;
+}
+
+function sendApprovalRequest() {
+  const statusBox = document.getElementById('approvalStatusBox');
+  const buttons   = document.getElementById('approvalButtons');
+
+  statusBox.style.display = 'block';
+  statusBox.innerHTML = `<div class="approval-pending"><div class="spinner"></div>Confirmation request sent to Navya Reddy — awaiting approval…</div>`;
+
+  buttons.style.display = 'flex';
+  buttons.innerHTML = `
+    <button class="btn" onclick="closeApprovalModal()">Close</button>
+    <button class="btn" style="border-color:#ff6b6b;color:#ff6b6b;" onclick="undoApprovalRequest('${pendingStatusChange.rcaId}',${pendingStatusChange.actionIndex})">Undo — Cancel Request</button>`;
+
+  const { rcaId, actionIndex, newStatus } = pendingStatusChange;
+  const key = approvalKey(rcaId, actionIndex);
+
+  const timeoutId = setTimeout(() => {
+    delete pendingApprovals[key];
+    const previousStatus = rcaData[rcaId].actions[actionIndex].status;
+    rcaData[rcaId].actions[actionIndex].status = newStatus;
+
+    statusBox.innerHTML = `<div class="approval-approved">&#10003;&nbsp; Navya Reddy confirmed. Status updated to <strong>${STATUS_LABELS[newStatus]}</strong>.</div>`;
+    buttons.innerHTML = `
+      <button class="btn" onclick="closeApprovalModal()">Close</button>
+      <button class="btn" style="border-color:#ff6b6b;color:#ff6b6b;" onclick="undoConfirmedChange('${rcaId}',${actionIndex},'${previousStatus}')">Undo</button>`;
+
+    const openCount = Object.values(rcaData).flatMap(r => r.actions).filter(a => a.status === 'open').length;
+    const badge = document.getElementById('openActionCount');
+    if (badge) badge.textContent = openCount;
+
+    renderActionItemsPanel(aiStatusFilter);
+  }, 6000);
+
+  pendingApprovals[key] = { newStatus, timeoutId };
+  renderActionItemsPanel(aiStatusFilter);
+}
+
+function undoApprovalRequest(rcaId, actionIndex) {
+  const key = approvalKey(rcaId, actionIndex);
+  const existing = pendingApprovals[key];
+  if (existing) {
+    clearTimeout(existing.timeoutId);
+    delete pendingApprovals[key];
+  }
+
+  const statusBox = document.getElementById('approvalStatusBox');
+  statusBox.innerHTML = `<div class="approval-approved" style="background:rgba(255,107,107,0.08);border-color:rgba(255,107,107,0.3);color:#ff6b6b;">&#10007;&nbsp; Request cancelled. Notification to Navya Reddy has been unsent.</div>`;
+  document.getElementById('approvalButtons').innerHTML = `<button class="btn" onclick="closeApprovalModal()">Close</button>`;
+
+  setTimeout(() => {
+    closeApprovalModal();
+    renderActionItemsPanel(aiStatusFilter);
+  }, 1800);
+}
+
+function undoAllApprovals() {
+  Object.keys(pendingApprovals).forEach(key => {
+    clearTimeout(pendingApprovals[key].timeoutId);
+    delete pendingApprovals[key];
+  });
+  renderActionItemsPanel(aiStatusFilter);
+}
+
+function undoConfirmedChange(rcaId, actionIndex, previousStatus) {
+  rcaData[rcaId].actions[actionIndex].status = previousStatus;
+
+  const statusBox = document.getElementById('approvalStatusBox');
+  statusBox.innerHTML = `<div class="approval-approved" style="background:rgba(255,107,107,0.08);border-color:rgba(255,107,107,0.3);color:#ff6b6b;">&#10007;&nbsp; Undone. Status reverted to <strong>${STATUS_LABELS[previousStatus]}</strong>.</div>`;
+  document.getElementById('approvalButtons').innerHTML = `<button class="btn" onclick="closeApprovalModal()">Close</button>`;
+
+  const openCount = Object.values(rcaData).flatMap(r => r.actions).filter(a => a.status === 'open').length;
+  const badge = document.getElementById('openActionCount');
+  if (badge) badge.textContent = openCount;
+
+  setTimeout(() => {
+    closeApprovalModal();
+    renderActionItemsPanel(aiStatusFilter);
+  }, 1500);
+}
+
+// ─── New RCA (stub — functionality TBD) ────────────────────────────────────────
+function openNewRCAForm() {
+  // TODO: open new RCA form / modal
+}
+
+// ─── Init ──────────────────────────────────────────────────────────────────────
+// renderSidebar() is called when entering the portal, not on page load
+</script>
+  <div class="copy-toast" id="copyToast">Link copied to clipboard</div>
+
+  <!-- ── Status Change Approval Modal ── -->
+  <div class="approval-overlay" id="approvalOverlay" onclick="if(event.target===this&&document.getElementById('approvalButtons').style.display!=='none')closeApprovalModal()">
+    <div class="approval-modal">
+      <h3>&#128338; Request Status Change</h3>
+      <p>This will send a confirmation request to <strong>Navya Reddy</strong> before the status is updated.</p>
+      <div class="approval-detail" id="approvalDetail">
+        <div>Action: <span id="approvalAction">—</span></div>
+        <div>Current status: <span id="approvalFrom">—</span></div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          Change to:
+          <span id="approvalStatusPicker" style="display:flex;gap:6px;margin-top:2px;"></span>
+        </div>
+      </div>
+      <div id="approvalStatusBox" style="display:none;"></div>
+      <div class="approval-actions" id="approvalButtons">
+        <button class="btn" onclick="closeApprovalModal()">Cancel</button>
+        <button class="btn btn-primary" id="approvalSendBtn" onclick="sendApprovalRequest()">Send for Approval</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
